@@ -46,22 +46,23 @@ if [[ ! -f "$THEOS/makefiles/common.mk" ]]; then
   exit 1
 fi
 
-echo "==> Installing patched iOS SDK directly from the SDK repository"
+echo "==> Installing patched iOS SDK with sparse Git checkout"
 mkdir -p "$THEOS/sdks"
 if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
   SDK_TMP="$(mktemp -d)"
   trap 'rm -rf "$SDK_TMP"' EXIT
-  curl --fail --location --retry 3 --retry-all-errors \
-    --connect-timeout 30 \
-    https://codeload.github.com/theos/sdks/zip/refs/heads/master \
-    --output "$SDK_TMP/theos-sdks.zip"
-  unzip -q "$SDK_TMP/theos-sdks.zip" -d "$SDK_TMP"
-  SDK_SOURCE="$SDK_TMP/sdks-master/iPhoneOS16.5.sdk"
+
+  # Sparse checkout retrieves only the iOS 16.5 SDK and preserves its symlinks.
+  git -c core.symlinks=true clone --depth 1 --filter=blob:none --sparse \
+    https://github.com/theos/sdks.git "$SDK_TMP/theos-sdks"
+  git -C "$SDK_TMP/theos-sdks" sparse-checkout set iPhoneOS16.5.sdk
+
+  SDK_SOURCE="$SDK_TMP/theos-sdks/iPhoneOS16.5.sdk"
   if [[ ! -d "$SDK_SOURCE" ]]; then
-    echo "iPhoneOS16.5.sdk was not found in the Theos SDK archive." >&2
+    echo "iPhoneOS16.5.sdk was not found in the Theos SDK repository." >&2
     exit 1
   fi
-  cp -R "$SDK_SOURCE" "$THEOS/sdks/iPhoneOS16.5.sdk"
+  cp -a "$SDK_SOURCE" "$THEOS/sdks/iPhoneOS16.5.sdk"
   rm -rf "$SDK_TMP"
   trap - EXIT
 fi
