@@ -8,7 +8,6 @@ fi
 
 IOS16_URL="$1"
 IOS17_URL="${2:-}"
-
 if [[ -z "$IOS16_URL" ]]; then
   echo "The iOS 16 YouTube IPA URL is required." >&2
   exit 2
@@ -20,7 +19,7 @@ cd "$ROOT"
 echo "==> Running project tests"
 python3 -m unittest discover -s Tests -v
 
-echo "==> Preparing the macOS build tools"
+echo "==> Preparing macOS build tools"
 if ! command -v brew >/dev/null 2>&1; then
   if [[ -x /opt/homebrew/bin/brew ]]; then
     eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -29,19 +28,52 @@ if ! command -v brew >/dev/null 2>&1; then
     exit 1
   fi
 fi
-
-brew install make ldid xz
+HOMEBREW_NO_AUTO_UPDATE=1 brew install make ldid xz
 
 export THEOS="${THEOS:-$HOME/theos}"
 export CI=true
 
-echo "==> Installing or updating Theos"
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
+echo "==> Installing Theos source without the SDK API installer"
+if [[ ! -f "$THEOS/makefiles/common.mk" ]]; then
+  rm -rf "$THEOS"
+  git clone --depth 1 --recurse-submodules https://github.com/roothide/theos.git "$THEOS"
+else
+  git -C "$THEOS" submodule update --init --recursive
+fi
 
-if [[ ! -x "$THEOS/bin/make" && ! -d "$THEOS/makefiles" ]]; then
-  echo "Theos did not install correctly at $THEOS." >&2
+if [[ ! -f "$THEOS/makefiles/common.mk" ]]; then
+  echo "Theos source is missing makefiles/common.mk." >&2
   exit 1
 fi
+
+echo "==> Installing patched iOS SDK directly from the SDK repository"
+mkdir -p "$THEOS/sdks"
+if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
+  SDK_TMP="$(mktemp -d)"
+  trap 'rm -rf "$SDK_TMP"' EXIT
+  curl --fail --location --retry 3 --retry-all-errors \
+    --connect-timeout 30 \
+    https://codeload.github.com/theos/sdks/zip/refs/heads/master \
+    --output "$SDK_TMP/theos-sdks.zip"
+  unzip -q "$SDK_TMP/theos-sdks.zip" -d "$SDK_TMP"
+  SDK_SOURCE="$SDK_TMP/sdks-master/iPhoneOS16.5.sdk"
+  if [[ ! -d "$SDK_SOURCE" ]]; then
+    echo "iPhoneOS16.5.sdk was not found in the Theos SDK archive." >&2
+    exit 1
+  fi
+  cp -R "$SDK_SOURCE" "$THEOS/sdks/iPhoneOS16.5.sdk"
+  rm -rf "$SDK_TMP"
+  trap - EXIT
+fi
+
+if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
+  echo "The patched iOS SDK is missing." >&2
+  exit 1
+fi
+
+echo "==> Checking Xcode tools"
+xcode-select -p
+xcrun --sdk iphoneos --show-sdk-version
 
 echo "==> Compiling the rootless YTKACE tweak"
 gmake clean
@@ -125,7 +157,6 @@ PY
 }
 
 build_ipa "$IOS16_URL" ios16
-
 if [[ -n "$IOS17_URL" ]]; then
   build_ipa "$IOS17_URL" ios17
 else
