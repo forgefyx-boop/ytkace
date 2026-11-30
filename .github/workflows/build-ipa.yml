@@ -1,9 +1,6 @@
 name: IPA
 
 on:
-  push:
-    branches:
-      - feature/channel-downloads-custom-playlists
   workflow_dispatch:
     inputs:
       ipa_url:
