@@ -27,6 +27,7 @@ static NSString *YTKACECurrentPlaylistTitle;
 static NSString *YTKACECurrentChannelTitle;
 
 static NSArray<NSDictionary *> *YTKACECurrentPlaylistItems(void);
+static NSString *YTKACECanonicalChannelID(id rawValue);
 
 static BOOL YTKACEPlaylistDownloadEnabled(void) {
     return YTKACEDownloadsEnabled() &&
@@ -153,6 +154,12 @@ static void YTKACEPlaylistHeaderModel(id receiver, SEL selector, id model) {
         YTKACECurrentChannelID = nil;
         YTKACECurrentChannelTitle = nil;
         return;
+    }
+    NSString *channelID = YTKACECanonicalChannelID(model);
+    if (channelID.length != 0) {
+        YTKACECurrentPlaylistID = nil;
+        YTKACECurrentPlaylistTitle = nil;
+        YTKACECurrentChannelID = channelID;
     }
     NSString *channelTitle = YTKACEChannelTitleFromModel(model);
     if (channelTitle.length != 0) YTKACECurrentChannelTitle = channelTitle;
