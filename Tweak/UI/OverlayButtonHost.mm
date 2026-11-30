@@ -4,6 +4,7 @@
 #import "../YTKACE.h"
 #import "../Runtime/Hooking.h"
 #import "../Runtime/Preferences.h"
+#import "../Features/Playback/PlaybackStartPosition.h"
 
 #import <math.h>
 #import <objc/runtime.h>
@@ -1651,8 +1652,29 @@ static void YTKACEDialogActionLayout(UIButton *receiver, SEL selector) {
     }
 }
 
+static BOOL YTKACEIsPlayerSettingsSource(UIView *source) {
+    if (source == nil) return NO;
+    NSString *hint = [[NSString stringWithFormat:@"%@ %@ %@",
+        source.accessibilityIdentifier ?: @"",
+        source.accessibilityLabel ?: @"",
+        NSStringFromClass(source.class)] lowercaseString];
+    if ([hint containsString:@"settings"] || [hint containsString:@"gear"]) {
+        return YES;
+    }
+    UIView *found = nil;
+    CGFloat score = -CGFLOAT_MAX;
+    YTKACEFindSettingsControlInView(source, nil, source, &found, &score);
+    return found != nil;
+}
+
 static void YTKACEAddMenuRows(id sheet, UIView *source) {
-    if (!YTKACEMasterEnabled() || !YTKACEInFullscreenBar(source)) return;
+    if (!YTKACEMasterEnabled()) return;
+    if (!YTKACEInFullscreenBar(source)) {
+        if (YTKACEIsPlayerSettingsSource(source)) {
+            YTKACEPlaybackStartAddSettingsMenuItem(sheet);
+        }
+        return;
+    }
     if (objc_getAssociatedObject(sheet, &YTKACEMenuRowsAddedKey) != nil) return;
     objc_setAssociatedObject(sheet, &YTKACEMenuRowsAddedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     Class actionClass = NSClassFromString(@"YTActionSheetAction");
