@@ -2060,7 +2060,15 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
         AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
         AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
         UIImage *thumbnail = nil;
-        NSData *artwork = YTKACEMediaArtworkData(url);
+        NSURL *base = url.URLByDeletingPathExtension;
+        for (NSString *extension in @[@"jpg", @"png"]) {
+            NSURL *sidecar = [base URLByAppendingPathExtension:extension];
+            if ([NSFileManager.defaultManager fileExistsAtPath:sidecar.path]) {
+                thumbnail = [UIImage imageWithContentsOfFile:sidecar.path];
+                if (thumbnail != nil) break;
+            }
+        }
+        NSData *artwork = thumbnail == nil ? YTKACEMediaArtworkData(url) : nil;
         if (artwork.length != 0) {
             CGImageSourceRef source =
                 CGImageSourceCreateWithData((__bridge CFDataRef)artwork, NULL);
