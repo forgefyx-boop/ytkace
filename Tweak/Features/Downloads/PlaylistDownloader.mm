@@ -814,10 +814,27 @@ static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
 
 static void YTKACEShowPlaylistMenu(UIView *source, NSArray<NSDictionary *> *items);
 
+static NSString *YTKACEUploadsPlaylistID(NSString *channelID) {
+    if (channelID.length != 24 || ![channelID hasPrefix:@"UC"]) return nil;
+    return [@"UU" stringByAppendingString:
+        [channelID substringFromIndex:2]];
+}
+
 static NSArray<NSDictionary *> *YTKACEFetchChannelPages(
         NSString *channelID, NSString *authHeader, NSUInteger *pagesOut) {
     return YTKACEFetchBrowsePages(channelID, @"EgZ2aWRlb3PyBgQKAjoA",
         NO, @"channel", authHeader, pagesOut);
+}
+
+// The channel Videos tab and its generated uploads playlist contain the same
+// public uploads. The playlist route is a fallback because it is also the
+// route used by YTKACE's working playlist downloader.
+static NSArray<NSDictionary *> *YTKACEFetchChannelUploads(
+        NSString *channelID, NSString *authHeader, NSUInteger *pagesOut) {
+    NSString *uploadsID = YTKACEUploadsPlaylistID(channelID);
+    if (uploadsID.length == 0) return @[];
+    return YTKACEFetchBrowsePages(uploadsID, nil, YES, @"channel",
+        authHeader, pagesOut);
 }
 
 static void YTKACEFetchFullChannel(NSString *channelID,
@@ -830,10 +847,24 @@ static void YTKACEFetchFullChannel(NSString *channelID,
         NSUInteger pages = 0;
         NSArray<NSDictionary *> *items =
             YTKACEFetchChannelPages(channelID, nil, &pages);
+        YTKACEDownloadLog(@"channel",
+            @"videos-tab fetched=%lu pages=%lu id=%@",
+            (unsigned long)items.count, (unsigned long)pages, channelID);
+
+        if (items.count == 0) {
+            items = YTKACEFetchChannelUploads(channelID, nil, &pages);
+            YTKACEDownloadLog(@"channel",
+                @"uploads fallback fetched=%lu pages=%lu id=%@",
+                (unsigned long)items.count, (unsigned long)pages, channelID);
+        }
+
         if (items.count == 0) {
             NSString *header = YTKACEPlaylistAuthHeader();
             if (header.length != 0) {
                 items = YTKACEFetchChannelPages(channelID, header, &pages);
+                if (items.count == 0) {
+                    items = YTKACEFetchChannelUploads(channelID, header, &pages);
+                }
             }
         }
         YTKACEDownloadLog(@"channel", @"fetched %lu videos in %lu pages for %@",
