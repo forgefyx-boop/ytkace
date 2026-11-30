@@ -515,10 +515,12 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 
 @interface YTKACEPlaylistCardCell : UICollectionViewCell
 @property(nonatomic, strong) UIView *cardView;
+@property(nonatomic, strong) UIImageView *thumbnailView;
 @property(nonatomic, strong) UIImageView *iconView;
 @property(nonatomic, strong) UILabel *nameLabel;
 @property(nonatomic, strong) UILabel *countLabel;
 @property(nonatomic, copy) NSString *representedName;
+@property(nonatomic, copy) NSString *representedFirstMediaPath;
 - (void)applyTheme;
 @end
 
@@ -532,6 +534,14 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
         self.cardView.layer.cornerRadius = 16.0;
         self.cardView.layer.masksToBounds = YES;
         [self.contentView addSubview:self.cardView];
+
+        self.thumbnailView = [UIImageView new];
+        self.thumbnailView.contentMode = UIViewContentModeScaleAspectFill;
+        self.thumbnailView.clipsToBounds = YES;
+        self.thumbnailView.hidden = YES;
+        self.thumbnailView.backgroundColor =
+            YTKACEInterfaceSurfaceColor(self.traitCollection);
+        [self.cardView addSubview:self.thumbnailView];
 
         self.iconView = [[UIImageView alloc]
             initWithImage:[UIImage systemImageNamed:@"music.note.list"]];
@@ -560,19 +570,33 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
     self.cardView.frame = CGRectInset(self.contentView.bounds, 3.0, 3.0);
     CGFloat width = CGRectGetWidth(self.cardView.bounds);
     CGFloat height = CGRectGetHeight(self.cardView.bounds);
-    self.iconView.frame = CGRectMake(16.0, 15.0, 34.0, 34.0);
-    self.nameLabel.frame = CGRectMake(15.0, height - 61.0,
-                                      width - 30.0, 38.0);
-    self.countLabel.frame = CGRectMake(15.0, height - 25.0,
-                                       width - 30.0, 16.0);
+    CGFloat thumbnailHeight = MIN(88.0, round(height * 0.60));
+    self.thumbnailView.frame = CGRectMake(0.0, 0.0, width, thumbnailHeight);
+    self.iconView.frame = CGRectMake((width - 36.0) * 0.5,
+        (thumbnailHeight - 36.0) * 0.5, 36.0, 36.0);
+    self.nameLabel.frame = CGRectMake(12.0, height - 58.0,
+                                      width - 24.0, 34.0);
+    self.countLabel.frame = CGRectMake(12.0, height - 22.0,
+                                       width - 24.0, 15.0);
 }
 
 - (void)applyTheme {
     self.cardView.backgroundColor =
         YTKACEInterfaceSurfaceColor(self.traitCollection);
+    self.thumbnailView.backgroundColor =
+        YTKACEInterfaceSurfaceColor(self.traitCollection);
     self.nameLabel.textColor = UIColor.labelColor;
     self.countLabel.textColor = UIColor.secondaryLabelColor;
     self.iconView.tintColor = UIColor.secondaryLabelColor;
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.representedName = nil;
+    self.representedFirstMediaPath = nil;
+    self.thumbnailView.image = nil;
+    self.thumbnailView.hidden = YES;
+    self.iconView.hidden = NO;
 }
 
 @end
@@ -615,13 +639,17 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 - (void)updatePlaylistPathFromURL:(NSURL *)oldURL toURL:(NSURL *)newURL;
 - (void)confirmClearActivePlaylist;
 - (void)reloadFiles;
+- (void)loadPlaylistArtworkForURL:(NSURL *)url
+                              cell:(YTKACEPlaylistCardCell *)cell;
 @property(nonatomic, copy) NSArray<NSURL *> *files;
 @property(nonatomic, copy) NSArray<NSDictionary *> *jobs;
 @property(nonatomic, assign) NSInteger layoutMode;
 @property(nonatomic, assign) NSInteger sortMode;
 @property(nonatomic, strong) NSCache<NSString *, NSDictionary *> *metadataCache;
+@property(nonatomic, strong) NSCache<NSString *, UIImage *> *playlistArtworkCache;
 @property(nonatomic, strong) NSOperationQueue *metadataQueue;
 @property(nonatomic, strong) NSMutableSet<NSString *> *metadataLoading;
+@property(nonatomic, strong) NSMutableSet<NSString *> *playlistArtworkLoading;
 @property(nonatomic, strong) UIView *miniPlayerBar;
 @property(nonatomic, strong) YTKACEMiniPlayerView *miniVideoView;
 @property(nonatomic, strong) UILabel *miniTitleLabel;
@@ -676,6 +704,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.view.accessibilityIdentifier = @"YTKACEDownloadsRoot";
     self.title = YTKACELocalized(@"Downloads");
     self.metadataCache = [NSCache new];
+    self.playlistArtworkCache = [NSCache new];
+    self.playlistArtworkLoading = [NSMutableSet set];
     self.metadataQueue = [NSOperationQueue new];
     self.metadataQueue.maxConcurrentOperationCount = 3;
     self.metadataQueue.qualityOfService = NSQualityOfServiceUserInitiated;
@@ -693,7 +723,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     NSInteger tab = MAX(0, MIN([storedTab integerValue], 3));
     self.segmentedControl.selectedSegmentIndex = tab;
     self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", tab, 4);
+    self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
     [self.segmentedControl addTarget:self action:@selector(segmentChanged)
                     forControlEvents:UIControlEventValueChanged];
 
@@ -864,7 +894,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     }
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @0);
     self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", 0, 4);
+    self.sortMode = YTKACEStoredMode(@"Sort", 0, 5);
     [self updatePlaylistControls];
     [self applyLayoutButtonImage];
     [self applySortButtonImage];
@@ -1519,6 +1549,20 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         : YTKACELocalized(@"No Downloads");
     self.files = [filtered sortedArrayUsingComparator:
         ^NSComparisonResult(NSURL *left, NSURL *right) {
+            if (self.sortMode == 4) {
+                NSString *leftAuthor = YTKACEStoredChannelName(left);
+                NSString *rightAuthor = YTKACEStoredChannelName(right);
+                BOOL leftMissing = leftAuthor.length == 0;
+                BOOL rightMissing = rightAuthor.length == 0;
+                if (leftMissing != rightMissing) {
+                    return leftMissing ? NSOrderedDescending : NSOrderedAscending;
+                }
+                NSComparisonResult authorResult = [leftAuthor ?: @""
+                    localizedCaseInsensitiveCompare:rightAuthor ?: @""];
+                if (authorResult != NSOrderedSame) return authorResult;
+                return [left.lastPathComponent localizedCaseInsensitiveCompare:
+                    right.lastPathComponent];
+            }
             if (self.sortMode >= 2) {
                 NSComparisonResult result = [left.lastPathComponent
                     localizedCaseInsensitiveCompare:right.lastPathComponent];
@@ -1541,7 +1585,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     NSInteger tab = self.segmentedControl.selectedSegmentIndex;
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @(tab));
     self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", tab, 4);
+    self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
     [self applyLayoutButtonImage];
     [self applySortButtonImage];
     [self.collectionView.collectionViewLayout invalidateLayout];
@@ -1553,7 +1597,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)toggleSort {
-    self.sortMode = (self.sortMode + 1) % 4;
+    self.sortMode = (self.sortMode + 1) % 5;
     YTKACEStoreMode(@"Sort", self.segmentedControl.selectedSegmentIndex,
                     self.sortMode);
     [self applySortButtonImage];
@@ -1596,15 +1640,16 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     NSArray<NSString *> *titles = @[
         YTKACELocalized(@"Cards"), YTKACELocalized(@"List"),
         YTKACELocalized(@"Grid"), YTKACELocalized(@"Newest"),
-        YTKACELocalized(@"Oldest"), YTKACELocalized(@"A-Z"), YTKACELocalized(@"Z-A")
+        YTKACELocalized(@"Oldest"), YTKACELocalized(@"A-Z"),
+        YTKACELocalized(@"Z-A"), YTKACELocalized(@"Author")
     ];
     NSArray<NSString *> *symbols = @[
         @"rectangle.grid.1x2", @"list.bullet", @"square.grid.2x2",
         @"clock.arrow.circlepath", @"clock.arrow.2.circlepath",
-        @"arrow.down", @"arrow.up"
+        @"arrow.down", @"arrow.up", @"person.2"
     ];
     NSMutableArray *actions = [NSMutableArray array];
-    for (NSInteger index = 0; index < 7; index++) {
+    for (NSInteger index = 0; index < 8; index++) {
         BOOL selected = index < 3 ? self.layoutMode == index
                                   : self.sortMode == index - 3;
         NSString *title = titles[(NSUInteger)index];
@@ -1670,14 +1715,15 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
     NSArray<NSString *> *sortTitles = @[
         YTKACELocalized(@"Newest"), YTKACELocalized(@"Oldest"),
-        YTKACELocalized(@"A-Z"), YTKACELocalized(@"Z-A")
+        YTKACELocalized(@"A-Z"), YTKACELocalized(@"Z-A"),
+        YTKACELocalized(@"Author")
     ];
     NSArray<NSString *> *sortSymbols = @[
         @"arrow.down.to.line.circle", @"arrow.up.to.line.circle",
-        @"textformat.abc", @"textformat.abc"
+        @"textformat.abc", @"textformat.abc", @"person.2"
     ];
     NSMutableArray<UIMenuElement *> *sortActions = [NSMutableArray array];
-    for (NSInteger mode = 0; mode < 4; mode++) {
+    for (NSInteger mode = 0; mode < 5; mode++) {
         UIImage *sortImage = [UIImage systemImageNamed:sortSymbols[(NSUInteger)mode]];
         if (mode == 3 && sortImage != nil) {
             sortImage = [UIImage imageWithCGImage:sortImage.CGImage
@@ -1786,6 +1832,16 @@ minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
         cell.nameLabel.text = name;
         cell.countLabel.text = [NSString stringWithFormat:
             YTKACELocalized(@"%lu videos"), (unsigned long)paths.count];
+        NSString *firstPath = paths.firstObject;
+        cell.representedFirstMediaPath = firstPath;
+        cell.thumbnailView.image = nil;
+        cell.thumbnailView.hidden = YES;
+        cell.iconView.hidden = NO;
+        if (firstPath.length != 0 &&
+            [NSFileManager.defaultManager fileExistsAtPath:firstPath]) {
+            [self loadPlaylistArtworkForURL:[NSURL fileURLWithPath:firstPath]
+                                       cell:cell];
+        }
         [cell applyTheme];
         BOOL hasLongPress = NO;
         for (UIGestureRecognizer *recognizer in cell.gestureRecognizers) {
@@ -1980,6 +2036,70 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
         ? [NSString stringWithFormat:@"%@  ·  %@", channel, details] : details;
     cell.thumbnailView.image = image;
     cell.placeholderView.hidden = image != nil;
+}
+
+
+- (void)loadPlaylistArtworkForURL:(NSURL *)url
+                              cell:(YTKACEPlaylistCardCell *)cell {
+    if (url.path.length == 0 || cell == nil) return;
+    NSString *path = url.path;
+    UIImage *cached = [self.playlistArtworkCache objectForKey:path];
+    if (cached != nil) {
+        if ([cell.representedFirstMediaPath isEqualToString:path]) {
+            cell.thumbnailView.image = cached;
+            cell.thumbnailView.hidden = NO;
+            cell.iconView.hidden = YES;
+        }
+        return;
+    }
+    if ([self.playlistArtworkLoading containsObject:path]) return;
+    [self.playlistArtworkLoading addObject:path];
+
+    __weak YTKACEDownloadsController *weakSelf = self;
+    [self.metadataQueue addOperationWithBlock:^{
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        UIImage *thumbnail = nil;
+        NSData *artwork = YTKACEMediaArtworkData(url);
+        if (artwork.length != 0) {
+            CGImageSourceRef source =
+                CGImageSourceCreateWithData((__bridge CFDataRef)artwork, NULL);
+            thumbnail = YTKACEDecodedThumbnail(source);
+            if (source != NULL) CFRelease(source);
+        }
+        if (thumbnail == nil && track != nil) {
+            AVAssetImageGenerator *generator =
+                [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            generator.appliesPreferredTrackTransform = YES;
+            generator.maximumSize = CGSizeMake(640.0, 360.0);
+            CGImageRef image = [generator copyCGImageAtTime:
+                CMTimeMakeWithSeconds(1.0, 600) actualTime:NULL error:nil];
+            if (image != NULL) {
+                thumbnail = [UIImage imageWithCGImage:image];
+                CGImageRelease(image);
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            YTKACEDownloadsController *strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            [strongSelf.playlistArtworkLoading removeObject:path];
+            if (thumbnail != nil) {
+                [strongSelf.playlistArtworkCache setObject:thumbnail forKey:path];
+            }
+            for (UICollectionViewCell *visible in
+                 strongSelf.collectionView.visibleCells) {
+                if (![visible isKindOfClass:YTKACEPlaylistCardCell.class]) continue;
+                YTKACEPlaylistCardCell *playlistCell =
+                    (YTKACEPlaylistCardCell *)visible;
+                if (![playlistCell.representedFirstMediaPath isEqualToString:path]) {
+                    continue;
+                }
+                playlistCell.thumbnailView.image = thumbnail;
+                playlistCell.thumbnailView.hidden = thumbnail == nil;
+                playlistCell.iconView.hidden = thumbnail != nil;
+            }
+        });
+    }];
 }
 
 - (void)collectionView:(UICollectionView *)collectionView
