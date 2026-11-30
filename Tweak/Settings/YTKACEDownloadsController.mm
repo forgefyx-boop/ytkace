@@ -616,6 +616,7 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, strong) NSLayoutConstraint *segmentedControlHeightConstraint;
 @property(nonatomic, copy) NSString *activePlaylistName;
 @property(nonatomic, assign) BOOL playlistBrowserMode;
+@property(nonatomic, assign) BOOL showingAllPlaylists;
 @property(nonatomic, assign) BOOL selectionMode;
 @property(nonatomic, strong) NSMutableSet<NSString *> *selectedPaths;
 @property(nonatomic, strong) UIButton *sortButton;
@@ -658,9 +659,7 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @end
 
 static NSString *YTKACECategoryKey(NSInteger segment) {
-    NSArray<NSString *> *names = @[@"All", @"Video", @"Audio", @"Shorts"];
-    NSInteger index = MAX(0, MIN(segment, 3));
-    return names[(NSUInteger)index];
+    return segment <= 0 ? @"All" : @"Playlist";
 }
 
 static NSInteger YTKACEStoredMode(NSString *field, NSInteger segment,
@@ -712,16 +711,16 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.metadataLoading = [NSMutableSet set];
     self.selectedPaths = [NSMutableSet set];
     self.segmentedControl = [[UISegmentedControl alloc] initWithItems:@[
-        YTKACELocalized(@"All"), YTKACELocalized(@"Video"), YTKACELocalized(@"Audio"),
-        YTKACELocalized(@"Shorts")
+        YTKACELocalized(@"All")
     ]];
     id storedTab = YTKACEPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment");
     if (![storedTab respondsToSelector:@selector(integerValue)]) {
         id legacy = YTKACEPreferenceObject(@"YTKACE.Preference.Downloads.SelectedTab");
         storedTab = [legacy respondsToSelector:@selector(integerValue)] ? @([legacy integerValue] + 1) : @0;
     }
-    NSInteger tab = MAX(0, MIN([storedTab integerValue], 3));
-    self.segmentedControl.selectedSegmentIndex = tab;
+    NSInteger tab = MAX(0, [storedTab integerValue]);
+    self.segmentedControl.selectedSegmentIndex = 0;
+    self.showingAllPlaylists = YES;
     self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
     self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
     [self.segmentedControl addTarget:self action:@selector(segmentChanged)
@@ -884,15 +883,36 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     }
 }
 
+- (void)updatePlaylistTabs {
+    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    [self.segmentedControl removeAllSegments];
+    [self.segmentedControl insertSegmentWithTitle:YTKACELocalized(@"All") atIndex:0 animated:NO];
+    [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, BOOL *stop) {
+        (void)stop;
+        [self.segmentedControl insertSegmentWithTitle:name atIndex:index + 1 animated:NO];
+    }];
+    NSInteger selected = 0;
+    if (self.activePlaylistName.length) {
+        NSUInteger index = [names indexOfObject:self.activePlaylistName];
+        if (index != NSNotFound) selected = (NSInteger)index + 1;
+    }
+    self.segmentedControl.selectedSegmentIndex = selected;
+}
+
+- (BOOL)isShowingPlaylistCards {
+    return self.playlistBrowserMode || self.showingAllPlaylists;
+}
+
 - (void)selectPlaylistNamed:(NSString *)name {
     self.playlistBrowserMode = NO;
+    self.showingAllPlaylists = NO;
     self.selectionMode = NO;
     [self.selectedPaths removeAllObjects];
     self.activePlaylistName = [name copy];
-    if (self.segmentedControl.selectedSegmentIndex != 0) {
-        self.segmentedControl.selectedSegmentIndex = 0;
-    }
-    YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @0);
+    [self updatePlaylistTabs];
+    NSUInteger selectedIndex = [YTKACESortedCustomPlaylistNames() indexOfObject:name];
+    self.segmentedControl.selectedSegmentIndex = selectedIndex == NSNotFound ? 0 : (NSInteger)selectedIndex + 1;
+    YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @(self.segmentedControl.selectedSegmentIndex));
     self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
     self.sortMode = YTKACEStoredMode(@"Sort", 0, 5);
     [self updatePlaylistControls];
@@ -906,6 +926,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.selectionMode = NO;
     [self.selectedPaths removeAllObjects];
     self.activePlaylistName = nil;
+    self.showingAllPlaylists = NO;
     self.playlistBrowserMode = !self.playlistBrowserMode;
     [self updatePlaylistControls];
     [self reloadFiles];
@@ -963,7 +984,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 }
 
 - (void)promptForNewPlaylistAddingURLs:(NSArray<NSURL *> *)URLs {
-    const BOOL browsingCards = self.playlistBrowserMode;
+    const BOOL browsingCards = [self isShowingPlaylistCards];
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:YTKACELocalized(@"New Playlist")
                          message:YTKACELocalized(@"Choose a name for this playlist.")
@@ -1473,7 +1494,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (NSArray<NSURL *> *)selectedDirectories {
     NSArray<NSString *> *names = @[@"Video", @"Audio", @"Shorts"];
-    NSInteger segment = MAX(0, MIN(self.segmentedControl.selectedSegmentIndex, 3));
+    NSInteger segment = 0;
     NSURL *downloads = [YTKACEApplicationSupportDirectory()
         URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
     NSMutableArray<NSURL *> *directories = [NSMutableArray array];
@@ -1489,13 +1510,14 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)reloadFiles {
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
         self.files = @[];
         self.libraryTitleLabel.text = YTKACELocalized(@"Playlists");
         self.emptyLabel.text = YTKACELocalized(@"No playlists yet. Tap + to create one.");
         self.emptyLabel.hidden = names.count != 0;
         self.collectionView.hidden = names.count == 0;
+        [self updatePlaylistTabs];
         [self updatePlaylistControls];
         [self.collectionView reloadData];
         return;
@@ -1583,6 +1605,11 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (void)segmentChanged {
     NSInteger tab = self.segmentedControl.selectedSegmentIndex;
+    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    self.playlistBrowserMode = NO;
+    self.showingAllPlaylists = (tab == 0);
+    self.activePlaylistName = tab > 0 && (NSUInteger)(tab - 1) < names.count
+        ? names[(NSUInteger)(tab - 1)] : nil;
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @(tab));
     self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
     self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
@@ -1767,7 +1794,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
      numberOfItemsInSection:(NSInteger)section {
     (void)collectionView;
     (void)section;
-    return self.playlistBrowserMode
+    return [self isShowingPlaylistCards]
         ? (NSInteger)YTKACESortedCustomPlaylistNames().count
         : (NSInteger)self.files.count;
 }
@@ -1778,7 +1805,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     (void)collectionViewLayout;
     (void)indexPath;
     CGFloat width = CGRectGetWidth(collectionView.bounds);
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         NSInteger columns = width >= 700.0 ? 3 : 2;
         CGFloat itemWidth = floor((width - 24.0 - 10.0 * (columns - 1)) / columns);
         return CGSizeMake(itemWidth, 148.0);
@@ -1801,7 +1828,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     (void)collectionView;
     (void)collectionViewLayout;
     (void)section;
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         return UIEdgeInsetsMake(8.0, 12.0, 18.0, 12.0);
     }
     return self.layoutMode == 2
@@ -1815,13 +1842,13 @@ minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
     (void)collectionView;
     (void)collectionViewLayout;
     (void)section;
-    return self.playlistBrowserMode ? 10.0
+    return [self isShowingPlaylistCards] ? 10.0
         : (self.layoutMode == 2 ? 6.0 : 0.0);
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView
                    cellForItemAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         YTKACEPlaylistCardCell *cell = [collectionView
             dequeueReusableCellWithReuseIdentifier:@"YTKACEPlaylistCardCell"
                                       forIndexPath:indexPath];
@@ -2113,7 +2140,7 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
 - (void)collectionView:(UICollectionView *)collectionView
 didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     (void)collectionView;
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
         if ((NSUInteger)indexPath.item < names.count) {
             [self selectPlaylistNamed:names[(NSUInteger)indexPath.item]];
