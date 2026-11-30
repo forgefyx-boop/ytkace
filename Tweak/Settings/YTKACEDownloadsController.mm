@@ -725,6 +725,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
     [self.segmentedControl addTarget:self action:@selector(segmentChanged)
                     forControlEvents:UIControlEventValueChanged];
+    [self updatePlaylistTabs];
 
     UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.playlistButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -861,7 +862,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 
     self.segmentedControlHeightConstraint.constant =
         self.playlistBrowserMode ? 0.0 : 32.0;
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         [self.selectButton setImage:[UIImage systemImageNamed:@"plus"]
                            forState:UIControlStateNormal];
         self.selectButton.accessibilityLabel =
@@ -933,7 +934,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 }
 
 - (void)toggleSelectionMode {
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         [self promptForNewPlaylistAddingURL:nil];
         return;
     }
@@ -1510,6 +1511,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)reloadFiles {
+    [self updatePlaylistTabs];
     if ([self isShowingPlaylistCards]) {
         NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
         self.files = @[];
@@ -2207,7 +2209,7 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     if (gesture.state != UIGestureRecognizerStateBegan) {
         return;
     }
-    if (self.playlistBrowserMode) {
+    if ([self isShowingPlaylistCards]) {
         YTKACEPlaylistCardCell *playlistCell =
             [gesture.view isKindOfClass:YTKACEPlaylistCardCell.class]
                 ? (YTKACEPlaylistCardCell *)gesture.view : nil;
