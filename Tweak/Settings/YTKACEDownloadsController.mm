@@ -24,6 +24,32 @@
 
 static NSString *const YTKACEDownloadLibraryChanged =
     @"YTKACEDownloadLibraryChanged";
+static NSString *const YTKACECustomPlaylistsKey =
+    @"YTKACE.Preference.Downloads.CustomPlaylists";
+
+static NSDictionary<NSString *, NSArray<NSString *> *> *
+YTKACEReadCustomPlaylists(void) {
+    id value = [NSUserDefaults.standardUserDefaults
+        objectForKey:YTKACECustomPlaylistsKey];
+    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+}
+
+static void YTKACESaveCustomPlaylists(
+        NSDictionary<NSString *, NSArray<NSString *> *> *playlists) {
+    [NSUserDefaults.standardUserDefaults setObject:playlists
+        forKey:YTKACECustomPlaylistsKey];
+}
+
+static NSArray<NSString *> *YTKACESortedCustomPlaylistNames(void) {
+    return [YTKACEReadCustomPlaylists().allKeys
+        sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+}
+
+static BOOL YTKACEPlaylistHasPath(NSString *name, NSString *path) {
+    if (name.length == 0 || path.length == 0) return NO;
+    NSArray<NSString *> *paths = YTKACEReadCustomPlaylists()[name];
+    return [paths containsObject:path];
+}
 
 static NSArray<NSURL *> *YTKACESidecarURLs(NSURL *URL) {
     NSURL *base = URL.URLByDeletingPathExtension;
@@ -500,7 +526,12 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, strong) UICollectionView *collectionView;
 @property(nonatomic, strong) UILabel *emptyLabel;
 @property(nonatomic, strong) UIButton *libraryButton;
+@property(nonatomic, strong) UIButton *playlistButton;
+@property(nonatomic, copy) NSString *activePlaylistName;
 @property(nonatomic, strong) UIButton *sortButton;
+- (void)openPlaylists;
+- (void)showAddToPlaylistMenuForURL:(NSURL *)url sourceView:(UIView *)sourceView;
+- (void)removeURLFromActivePlaylist:(NSURL *)url;
 @property(nonatomic, copy) NSArray<NSURL *> *files;
 @property(nonatomic, copy) NSArray<NSDictionary *> *jobs;
 @property(nonatomic, assign) NSInteger layoutMode;
@@ -578,13 +609,19 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
                     forControlEvents:UIControlEventValueChanged];
 
     UIButton *settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.playlistButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.libraryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.playlistButton setImage:[UIImage systemImageNamed:@"music.note.list"]
+                         forState:UIControlStateNormal];
+    self.playlistButton.accessibilityLabel = YTKACELocalized(@"Playlists");
+    [self.playlistButton addTarget:self action:@selector(openPlaylists)
+                  forControlEvents:UIControlEventTouchUpInside];
     [settingsButton setImage:[[YTKACEGearImage()
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
         imageWithAlignmentRectInsets:UIEdgeInsetsMake(-1.0, -1.0, -1.0, -1.0)]
                     forState:UIControlStateNormal];
     [self applyLayoutButtonImage];
-    for (UIButton *button in @[settingsButton, self.libraryButton]) {
+    for (UIButton *button in @[settingsButton, self.playlistButton, self.libraryButton]) {
         button.tintColor = UIColor.labelColor;
         [button.widthAnchor constraintEqualToConstant:36.0].active = YES;
     }
@@ -596,8 +633,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
                   forControlEvents:UIControlEventTouchUpInside];
 
     NSArray *controls = self.hidesSettingsButton
-        ? @[self.libraryButton]
-        : @[settingsButton, self.libraryButton];
+        ? @[self.playlistButton, self.libraryButton]
+        : @[settingsButton, self.playlistButton, self.libraryButton];
     self.controlBar = [[UIStackView alloc] initWithArrangedSubviews:controls];
     self.controlBar.axis = UILayoutConstraintAxisHorizontal;
     self.controlBar.spacing = 4.0;
@@ -671,6 +708,300 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     [NSNotificationCenter.defaultCenter addObserver:self
         selector:@selector(downloadJobsChanged:)
         name:YTKACEDownloadJobsDidChangeNotification object:nil];
+}
+
+- (void)selectPlaylistNamed:(NSString *)name {
+    self.activePlaylistName = [name copy];
+    if (self.segmentedControl.selectedSegmentIndex != 0) {
+        self.segmentedControl.selectedSegmentIndex = 0;
+    }
+    YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @0);
+    self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
+    self.sortMode = YTKACEStoredMode(@"Sort", 0, 4);
+    [self applyLayoutButtonImage];
+    [self applySortButtonImage];
+    [self.collectionView.collectionViewLayout invalidateLayout];
+    [self reloadFiles];
+}
+
+- (void)openPlaylists {
+    UIAlertController *menu = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Playlists")
+                         message:nil
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak __typeof__(self) weakSelf = self;
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"All Downloads")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf selectPlaylistNamed:nil];
+        }]];
+    NSDictionary<NSString *, NSArray<NSString *> *> *playlists =
+        YTKACEReadCustomPlaylists();
+    for (NSString *name in YTKACESortedCustomPlaylistNames()) {
+        NSString *title = [NSString stringWithFormat:@"%@ (%lu)", name,
+            (unsigned long)playlists[name].count];
+        [menu addAction:[UIAlertAction actionWithTitle:title
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                [weakSelf selectPlaylistNamed:name];
+            }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Create Playlist")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf promptForNewPlaylistAddingURL:nil];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Manage Playlists")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf showManagePlaylists];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    if (menu.popoverPresentationController != nil) {
+        menu.popoverPresentationController.sourceView = self.playlistButton;
+        menu.popoverPresentationController.sourceRect = self.playlistButton.bounds;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)promptForNewPlaylistAddingURL:(NSURL *)url {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"New Playlist")
+                         message:YTKACELocalized(@"Choose a name for this playlist.")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = YTKACELocalized(@"Playlist name");
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak __typeof__(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Create")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            __typeof__(self) strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            NSString *name = [alert.textFields.firstObject.text
+                stringByTrimmingCharactersInSet:
+                    NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (name.length == 0) {
+                YTKACEShowNotice(YTKACELocalized(@"Enter a playlist name."));
+                return;
+            }
+            for (NSString *existing in YTKACESortedCustomPlaylistNames()) {
+                if ([existing caseInsensitiveCompare:name] == NSOrderedSame) {
+                    YTKACEShowNotice(YTKACELocalized(@"A playlist with that name already exists."));
+                    return;
+                }
+            }
+            NSMutableDictionary *updated =
+                [YTKACEReadCustomPlaylists() mutableCopy];
+            NSMutableArray<NSString *> *paths = [NSMutableArray array];
+            if (url.path.length != 0) [paths addObject:url.path];
+            updated[name] = paths;
+            YTKACESaveCustomPlaylists(updated);
+            [strongSelf selectPlaylistNamed:name];
+            YTKACEShowNotice(YTKACELocalized(@"Playlist created"));
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showManagePlaylists {
+    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    if (names.count == 0) {
+        YTKACEShowNotice(YTKACELocalized(@"No playlists yet."));
+        return;
+    }
+    UIAlertController *menu = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Manage Playlists")
+                         message:nil
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak __typeof__(self) weakSelf = self;
+    for (NSString *name in names) {
+        [menu addAction:[UIAlertAction actionWithTitle:name
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                [weakSelf showPlaylistManagementOptions:name];
+            }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    if (menu.popoverPresentationController != nil) {
+        menu.popoverPresentationController.sourceView = self.playlistButton;
+        menu.popoverPresentationController.sourceRect = self.playlistButton.bounds;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)showPlaylistManagementOptions:(NSString *)name {
+    UIAlertController *menu = [UIAlertController
+        alertControllerWithTitle:name message:nil
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak __typeof__(self) weakSelf = self;
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Rename")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf renamePlaylistNamed:name];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Delete Playlist")
+        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+            [weakSelf confirmDeletePlaylistNamed:name];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    if (menu.popoverPresentationController != nil) {
+        menu.popoverPresentationController.sourceView = self.playlistButton;
+        menu.popoverPresentationController.sourceRect = self.playlistButton.bounds;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)renamePlaylistNamed:(NSString *)oldName {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Rename Playlist")
+                         message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = oldName;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak __typeof__(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Save")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            __typeof__(self) strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            NSString *newName = [alert.textFields.firstObject.text
+                stringByTrimmingCharactersInSet:
+                    NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (newName.length == 0) {
+                YTKACEShowNotice(YTKACELocalized(@"Enter a playlist name."));
+                return;
+            }
+            for (NSString *existing in YTKACESortedCustomPlaylistNames()) {
+                if (![existing isEqualToString:oldName] &&
+                    [existing caseInsensitiveCompare:newName] == NSOrderedSame) {
+                    YTKACEShowNotice(YTKACELocalized(@"A playlist with that name already exists."));
+                    return;
+                }
+            }
+            NSMutableDictionary *updated =
+                [YTKACEReadCustomPlaylists() mutableCopy];
+            NSArray *paths = updated[oldName];
+            if (paths == nil) return;
+            [updated removeObjectForKey:oldName];
+            updated[newName] = paths;
+            YTKACESaveCustomPlaylists(updated);
+            if ([strongSelf.activePlaylistName isEqualToString:oldName]) {
+                strongSelf.activePlaylistName = newName;
+            }
+            [strongSelf reloadFiles];
+            YTKACEShowNotice(YTKACELocalized(@"Playlist renamed"));
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)confirmDeletePlaylistNamed:(NSString *)name {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Delete Playlist")
+                         message:YTKACELocalized(@"This removes the playlist only. Downloaded files will stay on your device.")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak __typeof__(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Delete")
+        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+            __typeof__(self) strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            NSMutableDictionary *updated =
+                [YTKACEReadCustomPlaylists() mutableCopy];
+            [updated removeObjectForKey:name];
+            YTKACESaveCustomPlaylists(updated);
+            if ([strongSelf.activePlaylistName isEqualToString:name]) {
+                strongSelf.activePlaylistName = nil;
+            }
+            [strongSelf reloadFiles];
+            YTKACEShowNotice(YTKACELocalized(@"Playlist deleted"));
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)addURL:(NSURL *)url toPlaylist:(NSString *)name {
+    if (url.path.length == 0 || name.length == 0) return;
+    NSMutableDictionary *updated = [YTKACEReadCustomPlaylists() mutableCopy];
+    NSMutableArray<NSString *> *paths =
+        [updated[name] mutableCopy] ?: [NSMutableArray array];
+    if (![paths containsObject:url.path]) [paths addObject:url.path];
+    updated[name] = paths;
+    YTKACESaveCustomPlaylists(updated);
+    [self reloadFiles];
+    YTKACEShowNotice(YTKACELocalized(@"Added to playlist"));
+}
+
+- (void)showAddToPlaylistMenuForURL:(NSURL *)url sourceView:(UIView *)sourceView {
+    UIAlertController *menu = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Add to Playlist")
+                         message:url.lastPathComponent.stringByDeletingPathExtension
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak __typeof__(self) weakSelf = self;
+    for (NSString *name in YTKACESortedCustomPlaylistNames()) {
+        [menu addAction:[UIAlertAction actionWithTitle:name
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                [weakSelf addURL:url toPlaylist:name];
+            }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"New Playlist")
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [weakSelf promptForNewPlaylistAddingURL:url];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    if (menu.popoverPresentationController != nil) {
+        menu.popoverPresentationController.sourceView = sourceView ?: self.playlistButton;
+        menu.popoverPresentationController.sourceRect = sourceView != nil
+            ? sourceView.bounds : self.playlistButton.bounds;
+    }
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)removeURL:(NSURL *)url fromPlaylist:(NSString *)name {
+    if (url.path.length == 0 || name.length == 0) return;
+    NSMutableDictionary *updated = [YTKACEReadCustomPlaylists() mutableCopy];
+    NSMutableArray<NSString *> *paths =
+        [updated[name] mutableCopy] ?: [NSMutableArray array];
+    [paths removeObject:url.path];
+    updated[name] = paths;
+    YTKACESaveCustomPlaylists(updated);
+    [self reloadFiles];
+}
+
+- (void)removeURLFromActivePlaylist:(NSURL *)url {
+    [self removeURL:url fromPlaylist:self.activePlaylistName];
+}
+
+- (void)removeURLFromAllPlaylists:(NSURL *)url {
+    if (url.path.length == 0) return;
+    NSMutableDictionary *updated = [YTKACEReadCustomPlaylists() mutableCopy];
+    BOOL changed = NO;
+    for (NSString *name in updated.allKeys) {
+        NSMutableArray *paths = [updated[name] mutableCopy];
+        if ([paths containsObject:url.path]) {
+            [paths removeObject:url.path];
+            updated[name] = paths;
+            changed = YES;
+        }
+    }
+    if (changed) YTKACESaveCustomPlaylists(updated);
+}
+
+- (void)updatePlaylistPathFromURL:(NSURL *)oldURL toURL:(NSURL *)newURL {
+    if (oldURL.path.length == 0 || newURL.path.length == 0) return;
+    NSMutableDictionary *updated = [YTKACEReadCustomPlaylists() mutableCopy];
+    BOOL changed = NO;
+    for (NSString *name in updated.allKeys) {
+        NSMutableArray *paths = [updated[name] mutableCopy];
+        NSUInteger index = [paths indexOfObject:oldURL.path];
+        if (index != NSNotFound) {
+            paths[index] = newURL.path;
+            updated[name] = paths;
+            changed = YES;
+        }
+    }
+    if (changed) YTKACESaveCustomPlaylists(updated);
 }
 
 - (void)downloadJobsChanged:(NSNotification *)notification {
@@ -947,6 +1278,26 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 [extensions containsObject:url.pathExtension.lowercaseString];
         }];
     NSArray<NSURL *> *filtered = [contents filteredArrayUsingPredicate:regular];
+    if (self.activePlaylistName.length != 0) {
+        NSArray<NSString *> *paths =
+            YTKACEReadCustomPlaylists()[self.activePlaylistName];
+        if (paths == nil) {
+            self.activePlaylistName = nil;
+        } else {
+            NSSet<NSString *> *members = [NSSet setWithArray:paths];
+            filtered = [filtered filteredArrayUsingPredicate:
+                [NSPredicate predicateWithBlock:^BOOL(
+                    NSURL *url, NSDictionary<NSString *, id> *bindings) {
+                    (void)bindings;
+                    return [members containsObject:url.path];
+                }]];
+        }
+    }
+    self.libraryTitleLabel.text = self.activePlaylistName.length != 0
+        ? self.activePlaylistName : @"YTKACE";
+    self.emptyLabel.text = self.activePlaylistName.length != 0
+        ? YTKACELocalized(@"This playlist is empty")
+        : YTKACELocalized(@"No Downloads");
     self.files = [filtered sortedArrayUsingComparator:
         ^NSComparisonResult(NSURL *left, NSURL *right) {
             if (self.sortMode >= 2) {
@@ -1486,6 +1837,16 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
                              symbol:@"square.and.arrow.up" handler:^(__unused UIAlertAction *action) {
             [self shareURL:url sourceView:sourceView];
         }] ?: NSNull.null,
+        [self nativeActionWithTitle:YTKACELocalized(@"Add to Playlist") asset:@""
+                             symbol:@"music.note.list" handler:^(__unused UIAlertAction *action) {
+            [self showAddToPlaylistMenuForURL:url sourceView:sourceView];
+        }] ?: NSNull.null,
+        (self.activePlaylistName.length != 0
+            ? ([self nativeActionWithTitle:YTKACELocalized(@"Remove from Playlist") asset:@""
+                 symbol:@"minus.circle" handler:^(__unused UIAlertAction *action) {
+                    [self removeURLFromActivePlaylist:url];
+                }] ?: NSNull.null)
+            : NSNull.null),
         [self nativeActionWithTitle:YTKACELocalized(@"Delete") asset:@"delete_24pt_3x_Normal"
                              symbol:@"trash" handler:^(__unused UIAlertAction *action) {
             [self deleteURL:url];
@@ -1537,6 +1898,16 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
         ^(__unused UIAlertAction *action) {
             [self shareURL:url sourceView:sourceView];
         })];
+    [menu addAction:YTKACEMenuAction(YTKACELocalized(@"Add to Playlist"), @"music.note.list", UIAlertActionStyleDefault,
+        ^(__unused UIAlertAction *action) {
+            [self showAddToPlaylistMenuForURL:url sourceView:sourceView];
+        })];
+    if (self.activePlaylistName.length != 0) {
+        [menu addAction:YTKACEMenuAction(YTKACELocalized(@"Remove from Playlist"), @"minus.circle", UIAlertActionStyleDefault,
+            ^(__unused UIAlertAction *action) {
+                [self removeURLFromActivePlaylist:url];
+            })];
+    }
     [menu addAction:YTKACEMenuAction(YTKACELocalized(@"Delete"), @"trash", UIAlertActionStyleDestructive,
         ^(__unused UIAlertAction *action) {
             [self deleteURL:url];
@@ -1616,6 +1987,7 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
 
 - (void)deleteURL:(NSURL *)url {
     [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    [self removeURLFromAllPlaylists:url];
     for (NSURL *sidecar in YTKACESidecarURLs(url)) {
         [NSFileManager.defaultManager removeItemAtURL:sidecar error:nil];
     }
@@ -1640,7 +2012,15 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
             }
             NSURL *destination = [[url URLByDeletingLastPathComponent]
                 URLByAppendingPathComponent:[name stringByAppendingPathExtension:url.pathExtension]];
-            [NSFileManager.defaultManager moveItemAtURL:url toURL:destination error:nil];
+            NSError *moveError = nil;
+            BOOL moved = [NSFileManager.defaultManager
+                moveItemAtURL:url toURL:destination error:&moveError];
+            if (!moved) {
+                YTKACEShowNotice(moveError.localizedDescription ?:
+                    YTKACELocalized(@"The file could not be renamed."));
+                return;
+            }
+            [self updatePlaylistPathFromURL:url toURL:destination];
             NSArray<NSURL *> *oldSidecars = YTKACESidecarURLs(url);
             NSArray<NSURL *> *newSidecars = YTKACESidecarURLs(destination);
             for (NSUInteger index = 0; index < oldSidecars.count; index++) {
@@ -1665,6 +2045,7 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
             __typeof__(self) strongSelf = weakSelf;
             if (strongSelf == nil) return;
             for (NSURL *url in strongSelf.files) {
+                [strongSelf removeURLFromAllPlaylists:url];
                 [NSFileManager.defaultManager removeItemAtURL:url error:nil];
                 for (NSURL *sidecar in YTKACESidecarURLs(url)) {
                     [NSFileManager.defaultManager removeItemAtURL:sidecar error:nil];
