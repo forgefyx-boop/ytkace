@@ -7,6 +7,7 @@
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 static NSString *const YTKACEPlaybackStartPositionKey =
     @"YTKACE.Preference.Playback.StartPosition";
@@ -63,6 +64,7 @@ double YTKACEPlaybackStartPositionAdjustedSeek(id player,
                                                 double requestedTime) {
     static NSString *lastVideoID;
     static BOOL initialResumeHandled;
+    static CFTimeInterval videoObservedAt;
     NSInteger mode = [NSUserDefaults.standardUserDefaults
         integerForKey:YTKACEPlaybackStartPositionKey];
     if (mode != 1) return requestedTime;
@@ -71,9 +73,15 @@ double YTKACEPlaybackStartPositionAdjustedSeek(id player,
     if (videoID.length == 0) return requestedTime;
     if (![videoID isEqualToString:lastVideoID]) {
         lastVideoID = [videoID copy];
+        videoObservedAt = CACurrentMediaTime();
         initialResumeHandled = NO;
     }
     if (initialResumeHandled || requestedTime <= 1.0) return requestedTime;
+    // Do not treat a seek made well after the player opened as its resume seek.
+    if (CACurrentMediaTime() - videoObservedAt > 8.0) {
+        initialResumeHandled = YES;
+        return requestedTime;
+    }
 
     initialResumeHandled = YES;
     if ([YTKACEPlaybackResumeOverrides()[videoID] boolValue]) {
