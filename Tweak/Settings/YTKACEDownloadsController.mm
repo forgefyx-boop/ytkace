@@ -557,7 +557,7 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.cardView.frame = self.contentView.bounds.insetBy(dx: 3.0, dy: 3.0);
+    self.cardView.frame = CGRectInset(self.contentView.bounds, 3.0, 3.0);
     CGFloat width = CGRectGetWidth(self.cardView.bounds);
     CGFloat height = CGRectGetHeight(self.cardView.bounds);
     self.iconView.frame = CGRectMake(16.0, 15.0, 34.0, 34.0);
