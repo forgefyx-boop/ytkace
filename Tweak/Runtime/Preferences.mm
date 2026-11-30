@@ -137,6 +137,8 @@ void YTKACERegisterDefaults(void) {
         @"YTKACE.Preference.Downloads.SaveLocation": @0,
         @"YTKACE.Preference.Appearance.LaunchAnimationDisabled": @NO,
         @"YTKACE.Preference.Player.StartRate": @0,
+        @"YTKACE.Preference.Playback.StartPosition": @0,
+        @"YTKACE.Preference.Playback.ResumeOverrides": @{},
         @"YTKACE.Preference.Player.CustomRate": @1.5,
         @"YTKACE.Preference.Playback.DoubleTapSeconds": @10.0,
         @"YTKACE.Preference.Gestures.HoldSeekSeconds": @10.0,
