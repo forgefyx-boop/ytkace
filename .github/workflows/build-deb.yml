@@ -2,7 +2,7 @@ name: Deb
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/channel-downloads-custom-playlists]
   workflow_dispatch:
   workflow_call:
 
