@@ -100,6 +100,7 @@ double YTKACEPlaybackStartPositionAdjustedSeek(id player,
 @property(nonatomic, copy) NSString *currentVideoID;
 + (instancetype)sharedCoordinator;
 - (void)toggleResumeForCurrentVideo;
+- (BOOL)resumeOverrideEnabledForCurrentVideo;
 - (void)updateButton;
 @end
 
@@ -186,8 +187,8 @@ void YTKACEPlaybackStartAddSettingsMenuItem(id sheet) {
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     id action = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(
         actionClass, make, title, icon, 0, ^(__unused id selected) {
-            dispatch_after(DISPATCH_TIME_NOW +
-                (int64_t)(0.35 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [coordinator toggleResumeForCurrentVideo];
                 });
         });
