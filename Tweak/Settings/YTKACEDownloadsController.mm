@@ -530,8 +530,20 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, copy) NSString *activePlaylistName;
 @property(nonatomic, strong) UIButton *sortButton;
 - (void)openPlaylists;
+- (void)selectPlaylistNamed:(NSString *)name;
+- (void)promptForNewPlaylistAddingURL:(NSURL *)url;
+- (void)showManagePlaylists;
+- (void)showPlaylistManagementOptions:(NSString *)name;
+- (void)renamePlaylistNamed:(NSString *)name;
+- (void)confirmDeletePlaylistNamed:(NSString *)name;
+- (void)addURL:(NSURL *)url toPlaylist:(NSString *)name;
 - (void)showAddToPlaylistMenuForURL:(NSURL *)url sourceView:(UIView *)sourceView;
+- (void)removeURL:(NSURL *)url fromPlaylist:(NSString *)name;
 - (void)removeURLFromActivePlaylist:(NSURL *)url;
+- (void)removeURLFromAllPlaylists:(NSURL *)url;
+- (void)updatePlaylistPathFromURL:(NSURL *)oldURL toURL:(NSURL *)newURL;
+- (void)confirmClearActivePlaylist;
+- (void)reloadFiles;
 @property(nonatomic, copy) NSArray<NSURL *> *files;
 @property(nonatomic, copy) NSArray<NSDictionary *> *jobs;
 @property(nonatomic, assign) NSInteger layoutMode;
@@ -1855,10 +1867,17 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
                              symbol:@"pencil" handler:^(__unused UIAlertAction *action) {
             [self renameURL:url];
         }] ?: NSNull.null,
-        [self nativeActionWithTitle:YTKACELocalized(@"Delete All") asset:@"qtm_ic_delete_3x_Normal"
-                             symbol:@"trash.fill" handler:^(__unused UIAlertAction *action) {
-            [self confirmDeleteAll];
-        }] ?: NSNull.null
+        [self nativeActionWithTitle:(self.activePlaylistName.length != 0
+                ? YTKACELocalized(@"Remove All from Playlist")
+                : YTKACELocalized(@"Delete All"))
+            asset:@"qtm_ic_delete_3x_Normal" symbol:@"trash.fill"
+            handler:^(__unused UIAlertAction *action) {
+                if (self.activePlaylistName.length != 0) {
+                    [self confirmClearActivePlaylist];
+                } else {
+                    [self confirmDeleteAll];
+                }
+            }] ?: NSNull.null
     ];
     SEL addAction = NSSelectorFromString(@"addAction:");
     for (id action in actions) {
@@ -1916,9 +1935,17 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
         ^(__unused UIAlertAction *action) {
             [self renameURL:url];
         })];
-    [menu addAction:YTKACEMenuAction(YTKACELocalized(@"Delete All"), @"trash.fill", UIAlertActionStyleDestructive,
+    [menu addAction:YTKACEMenuAction(
+        self.activePlaylistName.length != 0
+            ? YTKACELocalized(@"Remove All from Playlist")
+            : YTKACELocalized(@"Delete All"),
+        @"trash.fill", UIAlertActionStyleDestructive,
         ^(__unused UIAlertAction *action) {
-            [self confirmDeleteAll];
+            if (self.activePlaylistName.length != 0) {
+                [self confirmClearActivePlaylist];
+            } else {
+                [self confirmDeleteAll];
+            }
         })];
     [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
         style:UIAlertActionStyleCancel handler:nil]];
@@ -2031,6 +2058,30 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
             }
             [self.metadataCache removeObjectForKey:url.path];
             [self reloadFiles];
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)confirmClearActivePlaylist {
+    NSString *name = [self.activePlaylistName copy];
+    if (name.length == 0) return;
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:YTKACELocalized(@"Remove All from Playlist")
+                         message:YTKACELocalized(@"Downloaded files will stay on your device.")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
+        style:UIAlertActionStyleCancel handler:nil]];
+    __weak __typeof__(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Remove All")
+        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+            __typeof__(self) strongSelf = weakSelf;
+            if (strongSelf == nil) return;
+            NSMutableDictionary *updated =
+                [YTKACEReadCustomPlaylists() mutableCopy];
+            if (updated[name] == nil) return;
+            updated[name] = @[];
+            YTKACESaveCustomPlaylists(updated);
+            [strongSelf reloadFiles];
         }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
