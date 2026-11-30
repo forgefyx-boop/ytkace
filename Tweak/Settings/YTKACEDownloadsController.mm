@@ -589,6 +589,7 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, strong) UIButton *playlistButton;
 @property(nonatomic, strong) UIButton *selectButton;
 @property(nonatomic, strong) UIButton *selectionAddButton;
+@property(nonatomic, strong) NSLayoutConstraint *segmentedControlHeightConstraint;
 @property(nonatomic, copy) NSString *activePlaylistName;
 @property(nonatomic, assign) BOOL playlistBrowserMode;
 @property(nonatomic, assign) BOOL selectionMode;
@@ -795,7 +796,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
         [self.segmentedControl.topAnchor constraintEqualToAnchor:self.libraryTitleLabel.bottomAnchor constant:7.0],
         [self.segmentedControl.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor constant:14.0],
         [self.segmentedControl.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor constant:-14.0],
-        [self.segmentedControl.heightAnchor constraintEqualToConstant:32.0],
+        self.segmentedControlHeightConstraint =
+            [self.segmentedControl.heightAnchor constraintEqualToConstant:32.0],
         [self.collectionView.topAnchor constraintEqualToAnchor:self.segmentedControl.bottomAnchor constant:8.0],
         [self.collectionView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.collectionView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
@@ -828,6 +830,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
         ? YTKACELocalized(@"Back to Downloads")
         : YTKACELocalized(@"Playlists");
 
+    self.segmentedControlHeightConstraint.constant =
+        self.playlistBrowserMode ? 0.0 : 32.0;
     if (self.playlistBrowserMode) {
         [self.selectButton setImage:[UIImage systemImageNamed:@"plus"]
                            forState:UIControlStateNormal];
