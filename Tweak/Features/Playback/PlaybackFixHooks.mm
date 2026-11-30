@@ -28,6 +28,7 @@
 #import "../../Runtime/Preferences.h"
 #import "../Downloads/DownloadLog.h"
 #import "../../Runtime/Localization.h"
+#import "PlaybackStartPosition.h"
 #import <UIKit/UIKit.h>
 
 #import <Foundation/Foundation.h>
@@ -168,9 +169,12 @@ static double YTKACECurrentVideoMediaTime(id receiver, SEL selector) {
 }
 
 static void YTKACESeekToTime(id receiver, SEL selector, double time) {
-    gLatestTime = time;
+    const double adjusted =
+        YTKACEPlaybackStartPositionAdjustedSeek(receiver, time);
+    gLatestTime = adjusted;
     if (OriginalSeekToTime != NULL) {
-        ((void (*)(id, SEL, double))OriginalSeekToTime)(receiver, selector, time);
+        ((void (*)(id, SEL, double))OriginalSeekToTime)(
+            receiver, selector, adjusted);
     }
 }
 
