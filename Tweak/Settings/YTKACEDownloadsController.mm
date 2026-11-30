@@ -1618,18 +1618,24 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         }];
     NSArray<NSURL *> *filtered = [contents filteredArrayUsingPredicate:regular];
     if (self.activePlaylistName.length != 0) {
-        NSArray<NSString *> *paths =
+        NSArray *paths =
             YTKACEReadCustomPlaylists()[self.activePlaylistName];
         if (paths == nil) {
             self.activePlaylistName = nil;
         } else {
-            NSSet<NSString *> *members = [NSSet setWithArray:paths];
-            filtered = [filtered filteredArrayUsingPredicate:
-                [NSPredicate predicateWithBlock:^BOOL(
-                    NSURL *url, NSDictionary<NSString *, id> *bindings) {
-                    (void)bindings;
-                    return [members containsObject:url.path];
-                }]];
+            // A playlist is a saved list of file paths, not a category folder.
+            // Load directly from those paths so media remains visible even if
+            // it is stored outside the standard Video/Audio/Shorts folders.
+            NSMutableArray<NSURL *> *playlistFiles = [NSMutableArray array];
+            for (id savedPath in paths) {
+                if (![savedPath isKindOfClass:NSString.class] ||
+                    [(NSString *)savedPath length] == 0) continue;
+                NSString *path = [(NSString *)savedPath stringByStandardizingPath];
+                if (![NSFileManager.defaultManager fileExistsAtPath:path]) continue;
+                NSURL *URL = [NSURL fileURLWithPath:path];
+                [playlistFiles addObject:URL];
+            }
+            filtered = [playlistFiles filteredArrayUsingPredicate:regular];
         }
     }
     self.libraryTitleLabel.text = self.activePlaylistName.length != 0
