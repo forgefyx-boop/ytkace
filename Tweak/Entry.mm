@@ -1,4 +1,5 @@
 #import "YTKACE.h"
+#import "Features/Playback/PlaybackStartPosition.h"
 #import "Features/Downloads/SABRDownloader.h"
 #import "Features/Downloads/DownloadLog.h"
 #import "Features/SponsorBlock/DeArrow.h"
@@ -38,6 +39,7 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallSleepTimerHooks();
     YTKACEInstallPiPHooks();
     YTKACEInstallPlaybackFixHooks();
+    YTKACEInstallPlaybackStartPositionUI();
     YTKACEInstallDownloadHooks();
     YTKACESABRRestoreSeed();
     YTKACERestorePlayerRequest();
