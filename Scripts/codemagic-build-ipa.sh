@@ -48,7 +48,8 @@ fi
 
 echo "==> Installing patched iOS SDK with sparse Git checkout"
 mkdir -p "$THEOS/sdks"
-if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
+if [[ ! -f "$THEOS/sdks/iPhoneOS16.5.sdk/SDKSettings.plist" ]]; then
+  rm -rf "$THEOS/sdks/iPhoneOS16.5.sdk"
   SDK_TMP="$(mktemp -d)"
   trap 'rm -rf "$SDK_TMP"' EXIT
 
@@ -67,8 +68,8 @@ if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
   trap - EXIT
 fi
 
-if [[ ! -d "$THEOS/sdks/iPhoneOS16.5.sdk" ]]; then
-  echo "The patched iOS SDK is missing." >&2
+if [[ ! -f "$THEOS/sdks/iPhoneOS16.5.sdk/SDKSettings.plist" ]]; then
+  echo "The patched iOS SDK is missing or incomplete." >&2
   exit 1
 fi
 
