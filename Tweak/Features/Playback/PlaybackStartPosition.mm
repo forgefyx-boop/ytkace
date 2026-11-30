@@ -130,6 +130,13 @@ double YTKACEPlaybackStartPositionAdjustedSeek(id player,
         : YTKACELocalized(@"Save where I left off for this video");
 }
 
+- (BOOL)resumeOverrideEnabledForCurrentVideo {
+    NSString *videoID = YTKACEPlaybackStartVideoIDFromOverlay(self.overlay);
+    self.currentVideoID = videoID;
+    return videoID.length != 0 &&
+        [YTKACEPlaybackResumeOverrides()[videoID] boolValue];
+}
+
 - (void)toggleResumeForCurrentVideo {
     NSString *videoID = YTKACEPlaybackStartVideoIDFromOverlay(self.overlay);
     if (videoID.length == 0) {
@@ -154,6 +161,40 @@ double YTKACEPlaybackStartPositionAdjustedSeek(id player,
 }
 
 @end
+
+
+void YTKACEPlaybackStartAddSettingsMenuItem(id sheet) {
+    if ([NSUserDefaults.standardUserDefaults integerForKey:
+            YTKACEPlaybackStartPositionKey] != 1) return;
+    YTKACEPlaybackStartCoordinator *coordinator =
+        YTKACEPlaybackStartCoordinator.sharedCoordinator;
+    if (![coordinator resumeOverrideEnabledForCurrentVideo]) {
+        if (coordinator.currentVideoID.length == 0) return;
+    }
+
+    Class actionClass = NSClassFromString(@"YTActionSheetAction");
+    SEL make = NSSelectorFromString(@"actionWithTitle:iconImage:style:handler:");
+    SEL add = NSSelectorFromString(@"addAction:");
+    if (actionClass == Nil || ![actionClass respondsToSelector:make] ||
+        sheet == nil || ![sheet respondsToSelector:add]) return;
+
+    const BOOL saved = [coordinator resumeOverrideEnabledForCurrentVideo];
+    NSString *title = YTKACELocalized(saved
+        ? @"Use default start time (00:00)"
+        : @"Save where I left off for this video");
+    UIImage *icon = [[UIImage systemImageNamed:saved ? @"arrow.counterclockwise" : @"bookmark"]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    id action = ((id (*)(id, SEL, id, id, NSInteger, id))objc_msgSend)(
+        actionClass, make, title, icon, 0, ^(__unused id selected) {
+            dispatch_after(DISPATCH_TIME_NOW +
+                (int64_t)(0.35 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    [coordinator toggleResumeForCurrentVideo];
+                });
+        });
+    if (action != nil) {
+        ((void (*)(id, SEL, id))objc_msgSend)(sheet, add, action);
+    }
+}
 
 void YTKACEInstallPlaybackStartPositionUI(void) {
     YTKACERegisterOverlayConfigurator(@"startposition",
