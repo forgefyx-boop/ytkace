@@ -826,6 +826,12 @@ static NSArray<NSDictionary *> *YTKACEFetchChannelPages(
         NO, @"channel", authHeader, pagesOut);
 }
 
+static NSArray<NSDictionary *> *YTKACEFetchChannelBrowse(
+        NSString *channelID, NSString *authHeader, NSUInteger *pagesOut) {
+    return YTKACEFetchBrowsePages(channelID, nil, NO, @"channel",
+        authHeader, pagesOut);
+}
+
 // The channel Videos tab and its generated uploads playlist contain the same
 // public uploads. The playlist route is a fallback because it is also the
 // route used by YTKACE's working playlist downloader.
@@ -852,6 +858,12 @@ static void YTKACEFetchFullChannel(NSString *channelID,
             (unsigned long)items.count, (unsigned long)pages, channelID);
 
         if (items.count == 0) {
+            items = YTKACEFetchChannelBrowse(channelID, nil, &pages);
+            YTKACEDownloadLog(@"channel",
+                @"unfiltered browse fetched=%lu pages=%lu id=%@",
+                (unsigned long)items.count, (unsigned long)pages, channelID);
+        }
+        if (items.count == 0) {
             items = YTKACEFetchChannelUploads(channelID, nil, &pages);
             YTKACEDownloadLog(@"channel",
                 @"uploads fallback fetched=%lu pages=%lu id=%@",
@@ -862,6 +874,9 @@ static void YTKACEFetchFullChannel(NSString *channelID,
             NSString *header = YTKACEPlaylistAuthHeader();
             if (header.length != 0) {
                 items = YTKACEFetchChannelPages(channelID, header, &pages);
+                if (items.count == 0) {
+                    items = YTKACEFetchChannelBrowse(channelID, header, &pages);
+                }
                 if (items.count == 0) {
                     items = YTKACEFetchChannelUploads(channelID, header, &pages);
                 }
@@ -1186,6 +1201,27 @@ static NSArray<NSDictionary *> *YTKACECurrentPlaylistItems(void) {
     return [cached copy];
 }
 
+static NSString *YTKACECanonicalChannelID(id rawValue) {
+    NSString *candidate = [rawValue isKindOfClass:NSString.class]
+        ? rawValue : YTKACEPlaylistText(rawValue);
+    if (candidate.length == 0) {
+        @try { candidate = [rawValue description]; }
+        @catch (__unused NSException *exception) {}
+    }
+    if (candidate.length == 0) return nil;
+    static NSRegularExpression *expression;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        expression = [NSRegularExpression
+            regularExpressionWithPattern:@"UC[A-Za-z0-9_-]{22}"
+                                 options:0 error:NULL];
+    });
+    NSTextCheckingResult *match = [expression firstMatchInString:candidate
+        options:0 range:NSMakeRange(0, candidate.length)];
+    return match == nil ? nil
+        : [candidate substringWithRange:[match rangeAtIndex:0]];
+}
+
 static IMP OriginalBrowseAppear;
 
 static void YTKACERefreshHeaderBars(UIView *root);
@@ -1217,7 +1253,9 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
                                                         animated);
     }
     id value = YTKACEPlaylistValue(receiver, @"browseIdentifier");
-    NSString *browseID = [value isKindOfClass:NSString.class] ? value : nil;
+    NSString *rawBrowseID = [value isKindOfClass:NSString.class]
+        ? value : YTKACEPlaylistText(value);
+    NSString *browseID = rawBrowseID;
     if (browseID.length == 0) return;
     if ([browseID hasPrefix:@"VL"]) {
         YTKACECurrentPlaylistID = [browseID substringFromIndex:2];
@@ -1225,10 +1263,13 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
         YTKACECurrentChannelID = nil;
         YTKACECurrentChannelTitle = nil;
         YTKACEPlaylistBrowseController = receiver;
-    } else if ([browseID hasPrefix:@"UC"] && browseID.length >= 24) {
+    } else if ([browseID hasPrefix:@"UC"] ||
+               [browseID containsString:@"UC"]) {
+        NSString *canonical = YTKACECanonicalChannelID(browseID);
+        if (canonical.length == 0) return;
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentPlaylistTitle = nil;
-        YTKACECurrentChannelID = browseID;
+        YTKACECurrentChannelID = canonical;
         YTKACECurrentChannelTitle = nil;
         id navigation = YTKACEPlaylistValue(receiver, @"navigationItem");
         NSString *navigationTitle = YTKACEPlaylistText(
