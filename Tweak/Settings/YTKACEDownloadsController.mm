@@ -862,7 +862,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 
     self.segmentedControlHeightConstraint.constant =
         self.playlistBrowserMode ? 0.0 : 32.0;
-    if ([self isShowingPlaylistCards]) {
+    if (self.playlistBrowserMode) {
         [self.selectButton setImage:[UIImage systemImageNamed:@"plus"]
                            forState:UIControlStateNormal];
         self.selectButton.accessibilityLabel =
@@ -870,6 +870,14 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
         self.selectionAddButton.hidden = YES;
         self.libraryButton.hidden = YES;
         self.segmentedControl.hidden = YES;
+    } else if (self.showingAllPlaylists) {
+        [self.selectButton setImage:[UIImage systemImageNamed:@"plus"]
+                           forState:UIControlStateNormal];
+        self.selectButton.accessibilityLabel =
+            YTKACELocalized(@"Create Playlist");
+        self.selectionAddButton.hidden = YES;
+        self.libraryButton.hidden = YES;
+        self.segmentedControl.hidden = NO;
     } else {
         [self.selectButton setImage:[UIImage systemImageNamed:
             self.selectionMode ? @"checkmark.circle.fill" : @"checkmark.circle"]
