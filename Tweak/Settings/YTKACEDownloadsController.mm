@@ -45,11 +45,6 @@ static NSArray<NSString *> *YTKACESortedCustomPlaylistNames(void) {
         sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
 }
 
-static BOOL YTKACEPlaylistHasPath(NSString *name, NSString *path) {
-    if (name.length == 0 || path.length == 0) return NO;
-    NSArray<NSString *> *paths = YTKACEReadCustomPlaylists()[name];
-    return [paths containsObject:path];
-}
 
 static NSArray<NSURL *> *YTKACESidecarURLs(NSURL *URL) {
     NSURL *base = URL.URLByDeletingPathExtension;
