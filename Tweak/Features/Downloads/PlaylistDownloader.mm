@@ -1222,6 +1222,31 @@ static NSString *YTKACECanonicalChannelID(id rawValue) {
         : [candidate substringWithRange:[match rangeAtIndex:0]];
 }
 
+// YouTube has used more than one browse-controller model for channel pages.
+// Read the canonical ID from the controller and its loaded response instead
+// of relying only on browseIdentifier, which can be empty on the Videos tab.
+static NSString *YTKACEChannelIDFromBrowseController(id controller) {
+    for (NSString *key in @[@"browseIdentifier", @"channelID", @"channelId",
+                             @"canonicalChannelID", @"externalId",
+                             @"browseID", @"browseId"]) {
+        NSString *identifier = YTKACECanonicalChannelID(
+            YTKACEPlaylistValue(controller, key));
+        if (identifier.length != 0) return identifier;
+    }
+    for (NSString *key in @[@"response", @"model", @"browseResponse"]) {
+        id model = YTKACEPlaylistValue(controller, key);
+        for (NSString *field in @[@"channelId", @"channelID", @"externalId",
+                                   @"browseId", @"browseIdentifier"]) {
+            NSString *identifier = YTKACECanonicalChannelID(
+                YTKACEModelValue(model, field));
+            if (identifier.length != 0) return identifier;
+        }
+        NSString *identifier = YTKACECanonicalChannelID(model);
+        if (identifier.length != 0) return identifier;
+    }
+    return nil;
+}
+
 static IMP OriginalBrowseAppear;
 
 static void YTKACERefreshHeaderBars(UIView *root);
@@ -1256,17 +1281,16 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
     NSString *rawBrowseID = [value isKindOfClass:NSString.class]
         ? value : YTKACEPlaylistText(value);
     NSString *browseID = rawBrowseID;
-    if (browseID.length == 0) return;
     if ([browseID hasPrefix:@"VL"]) {
         YTKACECurrentPlaylistID = [browseID substringFromIndex:2];
         YTKACECurrentPlaylistTitle = YTKACECurrentPlaylistTitle ?: @"";
         YTKACECurrentChannelID = nil;
         YTKACECurrentChannelTitle = nil;
         YTKACEPlaylistBrowseController = receiver;
-    } else if ([browseID hasPrefix:@"UC"] ||
-               [browseID containsString:@"UC"]) {
-        NSString *canonical = YTKACECanonicalChannelID(browseID);
-        if (canonical.length == 0) return;
+    } else if (YTKACECanonicalChannelID(browseID) != nil ||
+               YTKACEChannelIDFromBrowseController(receiver) != nil) {
+        NSString *canonical = YTKACECanonicalChannelID(browseID) ?:
+            YTKACEChannelIDFromBrowseController(receiver);
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentPlaylistTitle = nil;
         YTKACECurrentChannelID = canonical;
