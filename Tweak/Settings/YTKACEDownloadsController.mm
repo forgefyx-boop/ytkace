@@ -45,6 +45,60 @@ static NSArray<NSString *> *YTKACESortedCustomPlaylistNames(void) {
         sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
 }
 
+static NSArray<NSString *> *YTKACEVisiblePlaylistShortcutNames(void) {
+    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    return names.count > 3
+        ? [names subarrayWithRange:NSMakeRange(0, 3)] : names;
+}
+
+// Older builds stored playlist paths under Application Support. The library
+// now lives in Documents/YTKACE, so repair those saved paths after migration.
+static void YTKACEMigrateCustomPlaylistMediaPaths(void) {
+    NSDictionary<NSString *, NSArray<NSString *> *> *stored =
+        YTKACEReadCustomPlaylists();
+    if (stored.count == 0) return;
+
+    NSURL *root = YTKACEApplicationSupportDirectory();
+    NSURL *downloads = [root URLByAppendingPathComponent:@"Downloads"
+                                             isDirectory:YES];
+    NSMutableDictionary *updated = [stored mutableCopy];
+    BOOL changed = NO;
+
+    for (NSString *name in stored) {
+        NSArray *paths = [stored[name] isKindOfClass:NSArray.class]
+            ? stored[name] : @[];
+        NSMutableArray<NSString *> *repaired = [NSMutableArray array];
+        for (id item in paths) {
+            if (![item isKindOfClass:NSString.class] ||
+                [(NSString *)item length] == 0) continue;
+
+            NSString *savedPath = [(NSString *)item stringByStandardizingPath];
+            NSString *resolvedPath = savedPath;
+            if (![NSFileManager.defaultManager fileExistsAtPath:savedPath]) {
+                NSRange marker = [savedPath rangeOfString:@"/YTKACE/Downloads/"
+                    options:NSBackwardsSearch];
+                if (marker.location != NSNotFound) {
+                    NSString *relative = [savedPath substringFromIndex:NSMaxRange(marker)];
+                    NSURL *candidate = [[downloads URLByAppendingPathComponent:relative]
+                        URLByStandardizingPath];
+                    if ([NSFileManager.defaultManager fileExistsAtPath:candidate.path]) {
+                        resolvedPath = candidate.path;
+                        changed = YES;
+                    }
+                }
+            }
+            if (![repaired containsObject:resolvedPath]) {
+                [repaired addObject:resolvedPath];
+            }
+        }
+        if (![paths isEqualToArray:repaired]) {
+            updated[name] = repaired;
+            changed = YES;
+        }
+    }
+    if (changed) YTKACESaveCustomPlaylists(updated);
+}
+
 
 static NSArray<NSURL *> *YTKACESidecarURLs(NSURL *URL) {
     NSURL *base = URL.URLByDeletingPathExtension;
@@ -893,7 +947,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 }
 
 - (void)updatePlaylistTabs {
-    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    NSArray<NSString *> *names = YTKACEVisiblePlaylistShortcutNames();
     [self.segmentedControl removeAllSegments];
     [self.segmentedControl insertSegmentWithTitle:YTKACELocalized(@"All") atIndex:0 animated:NO];
     [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, BOOL *stop) {
@@ -903,7 +957,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     NSInteger selected = 0;
     if (self.activePlaylistName.length) {
         NSUInteger index = [names indexOfObject:self.activePlaylistName];
-        if (index != NSNotFound) selected = (NSInteger)index + 1;
+        selected = index == NSNotFound
+            ? UISegmentedControlNoSegment : (NSInteger)index + 1;
     }
     self.segmentedControl.selectedSegmentIndex = selected;
 }
@@ -919,9 +974,12 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     [self.selectedPaths removeAllObjects];
     self.activePlaylistName = [name copy];
     [self updatePlaylistTabs];
-    NSUInteger selectedIndex = [YTKACESortedCustomPlaylistNames() indexOfObject:name];
-    self.segmentedControl.selectedSegmentIndex = selectedIndex == NSNotFound ? 0 : (NSInteger)selectedIndex + 1;
-    YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @(self.segmentedControl.selectedSegmentIndex));
+    NSUInteger selectedIndex = [YTKACEVisiblePlaylistShortcutNames() indexOfObject:name];
+    self.segmentedControl.selectedSegmentIndex = selectedIndex == NSNotFound
+        ? UISegmentedControlNoSegment : (NSInteger)selectedIndex + 1;
+    YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment",
+        @(self.segmentedControl.selectedSegmentIndex == UISegmentedControlNoSegment
+            ? 0 : self.segmentedControl.selectedSegmentIndex));
     self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
     self.sortMode = YTKACEStoredMode(@"Sort", 0, 5);
     [self updatePlaylistControls];
@@ -1519,6 +1577,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)reloadFiles {
+    YTKACEMigrateCustomPlaylistMediaPaths();
     [self updatePlaylistTabs];
     if ([self isShowingPlaylistCards]) {
         NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
@@ -1615,7 +1674,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (void)segmentChanged {
     NSInteger tab = self.segmentedControl.selectedSegmentIndex;
-    NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+    NSArray<NSString *> *names = YTKACEVisiblePlaylistShortcutNames();
     self.playlistBrowserMode = NO;
     self.showingAllPlaylists = (tab == 0);
     self.activePlaylistName = tab > 0 && (NSUInteger)(tab - 1) < names.count
@@ -1865,11 +1924,17 @@ minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
         NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
         NSString *name = names[(NSUInteger)indexPath.item];
         NSArray<NSString *> *paths = YTKACEReadCustomPlaylists()[name] ?: @[];
+        NSMutableArray<NSString *> *existingPaths = [NSMutableArray array];
+        for (NSString *path in paths) {
+            if ([NSFileManager.defaultManager fileExistsAtPath:path]) {
+                [existingPaths addObject:path];
+            }
+        }
         cell.representedName = name;
         cell.nameLabel.text = name;
         cell.countLabel.text = [NSString stringWithFormat:
-            YTKACELocalized(@"%lu videos"), (unsigned long)paths.count];
-        NSString *firstPath = paths.firstObject;
+            YTKACELocalized(@"%lu videos"), (unsigned long)existingPaths.count];
+        NSString *firstPath = existingPaths.firstObject;
         cell.representedFirstMediaPath = firstPath;
         cell.thumbnailView.image = nil;
         cell.thumbnailView.hidden = YES;
