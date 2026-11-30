@@ -131,7 +131,7 @@ static NSString *YTKACEChannelTitleFromModel(id model) {
     @try { dump = [model description]; } @catch (__unused NSException *exception) {}
     if (dump.length == 0) return nil;
     NSRegularExpression *expression = [NSRegularExpression
-        regularExpressionWithPattern:@"page_title:\\s*\\"([^\\"]{1,120})\\""
+        regularExpressionWithPattern:@"page_title:\\s*\"([^\"]{1,120})\""
                              options:0 error:NULL];
     NSTextCheckingResult *match = [expression firstMatchInString:dump
         options:0 range:NSMakeRange(0, dump.length)];
@@ -1198,6 +1198,7 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentPlaylistTitle = nil;
         YTKACECurrentChannelID = browseID;
+        YTKACECurrentChannelTitle = nil;
         id navigation = YTKACEPlaylistValue(receiver, @"navigationItem");
         NSString *navigationTitle = YTKACEPlaylistText(
             YTKACEPlaylistValue(navigation, @"title"));
