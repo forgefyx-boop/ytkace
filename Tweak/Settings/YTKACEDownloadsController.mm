@@ -512,6 +512,71 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 }
 @end
 
+
+@interface YTKACEPlaylistCardCell : UICollectionViewCell
+@property(nonatomic, strong) UIView *cardView;
+@property(nonatomic, strong) UIImageView *iconView;
+@property(nonatomic, strong) UILabel *nameLabel;
+@property(nonatomic, strong) UILabel *countLabel;
+@property(nonatomic, copy) NSString *representedName;
+- (void)applyTheme;
+@end
+
+@implementation YTKACEPlaylistCardCell
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.contentView.backgroundColor = UIColor.clearColor;
+        self.cardView = [UIView new];
+        self.cardView.layer.cornerRadius = 16.0;
+        self.cardView.layer.masksToBounds = YES;
+        [self.contentView addSubview:self.cardView];
+
+        self.iconView = [[UIImageView alloc]
+            initWithImage:[UIImage systemImageNamed:@"music.note.list"]];
+        self.iconView.contentMode = UIViewContentModeScaleAspectFit;
+        self.iconView.tintColor = UIColor.secondaryLabelColor;
+        [self.cardView addSubview:self.iconView];
+
+        self.nameLabel = [UILabel new];
+        self.nameLabel.font = [UIFont systemFontOfSize:16.0
+                                                weight:UIFontWeightSemibold];
+        self.nameLabel.numberOfLines = 2;
+        [self.cardView addSubview:self.nameLabel];
+
+        self.countLabel = [UILabel new];
+        self.countLabel.font = [UIFont systemFontOfSize:12.0
+                                                 weight:UIFontWeightMedium];
+        self.countLabel.textColor = UIColor.secondaryLabelColor;
+        [self.cardView addSubview:self.countLabel];
+        [self applyTheme];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.cardView.frame = self.contentView.bounds.insetBy(dx: 3.0, dy: 3.0);
+    CGFloat width = CGRectGetWidth(self.cardView.bounds);
+    CGFloat height = CGRectGetHeight(self.cardView.bounds);
+    self.iconView.frame = CGRectMake(16.0, 15.0, 34.0, 34.0);
+    self.nameLabel.frame = CGRectMake(15.0, height - 61.0,
+                                      width - 30.0, 38.0);
+    self.countLabel.frame = CGRectMake(15.0, height - 25.0,
+                                       width - 30.0, 16.0);
+}
+
+- (void)applyTheme {
+    self.cardView.backgroundColor =
+        YTKACEInterfaceSurfaceColor(self.traitCollection);
+    self.nameLabel.textColor = UIColor.labelColor;
+    self.countLabel.textColor = UIColor.secondaryLabelColor;
+    self.iconView.tintColor = UIColor.secondaryLabelColor;
+}
+
+@end
+
 @interface YTKACEDownloadsController ()
     <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
      UIGestureRecognizerDelegate>
@@ -522,11 +587,21 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, strong) UILabel *emptyLabel;
 @property(nonatomic, strong) UIButton *libraryButton;
 @property(nonatomic, strong) UIButton *playlistButton;
+@property(nonatomic, strong) UIButton *selectButton;
+@property(nonatomic, strong) UIButton *selectionAddButton;
 @property(nonatomic, copy) NSString *activePlaylistName;
+@property(nonatomic, assign) BOOL playlistBrowserMode;
+@property(nonatomic, assign) BOOL selectionMode;
+@property(nonatomic, strong) NSMutableSet<NSString *> *selectedPaths;
 @property(nonatomic, strong) UIButton *sortButton;
 - (void)openPlaylists;
 - (void)selectPlaylistNamed:(NSString *)name;
+- (void)toggleSelectionMode;
+- (void)updatePlaylistControls;
+- (void)showAddSelectedURLsToPlaylistMenu;
+- (void)addURLs:(NSArray<NSURL *> *)URLs toPlaylist:(NSString *)name;
 - (void)promptForNewPlaylistAddingURL:(NSURL *)url;
+- (void)promptForNewPlaylistAddingURLs:(NSArray<NSURL *> *)URLs;
 - (void)showManagePlaylists;
 - (void)showPlaylistManagementOptions:(NSString *)name;
 - (void)renamePlaylistNamed:(NSString *)name;
@@ -588,6 +663,11 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.miniSubtitleLabel.textColor = UIColor.secondaryLabelColor;
     self.miniPlayButton.tintColor = UIColor.labelColor;
     self.libraryTitleLabel.textColor = UIColor.labelColor;
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if ([cell isKindOfClass:YTKACEPlaylistCardCell.class]) {
+            [(YTKACEPlaylistCardCell *)cell applyTheme];
+        }
+    }
 }
 
 - (void)viewDidLoad {
@@ -599,6 +679,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.metadataQueue.maxConcurrentOperationCount = 3;
     self.metadataQueue.qualityOfService = NSQualityOfServiceUserInitiated;
     self.metadataLoading = [NSMutableSet set];
+    self.selectedPaths = [NSMutableSet set];
     self.segmentedControl = [[UISegmentedControl alloc] initWithItems:@[
         YTKACELocalized(@"All"), YTKACELocalized(@"Video"), YTKACELocalized(@"Audio"),
         YTKACELocalized(@"Shorts")
@@ -623,12 +704,30 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.playlistButton.accessibilityLabel = YTKACELocalized(@"Playlists");
     [self.playlistButton addTarget:self action:@selector(openPlaylists)
                   forControlEvents:UIControlEventTouchUpInside];
+
+    self.selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
+                       forState:UIControlStateNormal];
+    self.selectButton.accessibilityLabel = YTKACELocalized(@"Select videos");
+    [self.selectButton addTarget:self action:@selector(toggleSelectionMode)
+                 forControlEvents:UIControlEventTouchUpInside];
+
+    self.selectionAddButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.selectionAddButton setImage:[UIImage systemImageNamed:@"folder.badge.plus"]
+                              forState:UIControlStateNormal];
+    self.selectionAddButton.accessibilityLabel = YTKACELocalized(@"Add selected to playlist");
+    [self.selectionAddButton addTarget:self
+        action:@selector(showAddSelectedURLsToPlaylistMenu)
+        forControlEvents:UIControlEventTouchUpInside];
+    self.selectionAddButton.hidden = YES;
+
     [settingsButton setImage:[[YTKACEGearImage()
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
         imageWithAlignmentRectInsets:UIEdgeInsetsMake(-1.0, -1.0, -1.0, -1.0)]
                     forState:UIControlStateNormal];
     [self applyLayoutButtonImage];
-    for (UIButton *button in @[settingsButton, self.playlistButton, self.libraryButton]) {
+    for (UIButton *button in @[settingsButton, self.playlistButton,
+            self.selectButton, self.selectionAddButton, self.libraryButton]) {
         button.tintColor = UIColor.labelColor;
         [button.widthAnchor constraintEqualToConstant:36.0].active = YES;
     }
@@ -640,8 +739,10 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
                   forControlEvents:UIControlEventTouchUpInside];
 
     NSArray *controls = self.hidesSettingsButton
-        ? @[self.playlistButton, self.libraryButton]
-        : @[settingsButton, self.playlistButton, self.libraryButton];
+        ? @[self.playlistButton, self.selectButton,
+            self.selectionAddButton, self.libraryButton]
+        : @[settingsButton, self.playlistButton, self.selectButton,
+            self.selectionAddButton, self.libraryButton];
     self.controlBar = [[UIStackView alloc] initWithArrangedSubviews:controls];
     self.controlBar.axis = UILayoutConstraintAxisHorizontal;
     self.controlBar.spacing = 4.0;
@@ -664,6 +765,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.collectionView.alwaysBounceVertical = YES;
     [self.collectionView registerClass:YTKACEDownloadCell.class
              forCellWithReuseIdentifier:@"YTKACEDownloadCell"];
+    [self.collectionView registerClass:YTKACEPlaylistCardCell.class
+             forCellWithReuseIdentifier:@"YTKACEPlaylistCardCell"];
     [self.collectionView registerClass:YTKACEDownloadJobsHeader.class
             forSupplementaryViewOfKind:UICollectionElementKindSectionHeader
                    withReuseIdentifier:@"YTKACEDownloadJobsHeader"];
@@ -717,7 +820,40 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
         name:YTKACEDownloadJobsDidChangeNotification object:nil];
 }
 
+- (void)updatePlaylistControls {
+    [self.playlistButton setImage:[UIImage systemImageNamed:
+        self.playlistBrowserMode ? @"arrow.left" : @"music.note.list"]
+        forState:UIControlStateNormal];
+    self.playlistButton.accessibilityLabel = self.playlistBrowserMode
+        ? YTKACELocalized(@"Back to Downloads")
+        : YTKACELocalized(@"Playlists");
+
+    if (self.playlistBrowserMode) {
+        [self.selectButton setImage:[UIImage systemImageNamed:@"plus"]
+                           forState:UIControlStateNormal];
+        self.selectButton.accessibilityLabel =
+            YTKACELocalized(@"Create Playlist");
+        self.selectionAddButton.hidden = YES;
+        self.libraryButton.hidden = YES;
+        self.segmentedControl.hidden = YES;
+    } else {
+        [self.selectButton setImage:[UIImage systemImageNamed:
+            self.selectionMode ? @"checkmark.circle.fill" : @"checkmark.circle"]
+            forState:UIControlStateNormal];
+        self.selectButton.accessibilityLabel = self.selectionMode
+            ? YTKACELocalized(@"Done selecting")
+            : YTKACELocalized(@"Select videos");
+        self.selectionAddButton.hidden =
+            !self.selectionMode || self.selectedPaths.count == 0;
+        self.libraryButton.hidden = NO;
+        self.segmentedControl.hidden = NO;
+    }
+}
+
 - (void)selectPlaylistNamed:(NSString *)name {
+    self.playlistBrowserMode = NO;
+    self.selectionMode = NO;
+    [self.selectedPaths removeAllObjects];
     self.activePlaylistName = [name copy];
     if (self.segmentedControl.selectedSegmentIndex != 0) {
         self.segmentedControl.selectedSegmentIndex = 0;
@@ -725,6 +861,7 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @0);
     self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
     self.sortMode = YTKACEStoredMode(@"Sort", 0, 4);
+    [self updatePlaylistControls];
     [self applyLayoutButtonImage];
     [self applySortButtonImage];
     [self.collectionView.collectionViewLayout invalidateLayout];
@@ -732,43 +869,67 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 }
 
 - (void)openPlaylists {
+    self.selectionMode = NO;
+    [self.selectedPaths removeAllObjects];
+    self.activePlaylistName = nil;
+    self.playlistBrowserMode = !self.playlistBrowserMode;
+    [self updatePlaylistControls];
+    [self reloadFiles];
+}
+
+- (void)toggleSelectionMode {
+    if (self.playlistBrowserMode) {
+        [self promptForNewPlaylistAddingURL:nil];
+        return;
+    }
+    self.selectionMode = !self.selectionMode;
+    [self.selectedPaths removeAllObjects];
+    [self updatePlaylistControls];
+    [self.collectionView reloadData];
+}
+
+- (void)showAddSelectedURLsToPlaylistMenu {
+    if (self.selectedPaths.count == 0) {
+        YTKACEShowNotice(YTKACELocalized(@"Select at least one video."));
+        return;
+    }
+    NSMutableArray<NSURL *> *URLs = [NSMutableArray array];
+    for (NSURL *URL in self.files) {
+        if ([self.selectedPaths containsObject:URL.path]) {
+            [URLs addObject:URL];
+        }
+    }
     UIAlertController *menu = [UIAlertController
-        alertControllerWithTitle:YTKACELocalized(@"Playlists")
-                         message:nil
+        alertControllerWithTitle:YTKACELocalized(@"Add Selected to Playlist")
+                         message:[NSString stringWithFormat:
+            YTKACELocalized(@"%lu videos selected"), (unsigned long)URLs.count]
                   preferredStyle:UIAlertControllerStyleActionSheet];
     __weak __typeof__(self) weakSelf = self;
-    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"All Downloads")
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [weakSelf selectPlaylistNamed:nil];
-        }]];
-    NSDictionary<NSString *, NSArray<NSString *> *> *playlists =
-        YTKACEReadCustomPlaylists();
     for (NSString *name in YTKACESortedCustomPlaylistNames()) {
-        NSString *title = [NSString stringWithFormat:@"%@ (%lu)", name,
-            (unsigned long)playlists[name].count];
-        [menu addAction:[UIAlertAction actionWithTitle:title
+        [menu addAction:[UIAlertAction actionWithTitle:name
             style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-                [weakSelf selectPlaylistNamed:name];
+                [weakSelf addURLs:URLs toPlaylist:name];
             }]];
     }
-    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Create Playlist")
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"New Playlist")
         style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [weakSelf promptForNewPlaylistAddingURL:nil];
-        }]];
-    [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Manage Playlists")
-        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            [weakSelf showManagePlaylists];
+            [weakSelf promptForNewPlaylistAddingURLs:URLs];
         }]];
     [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
         style:UIAlertActionStyleCancel handler:nil]];
     if (menu.popoverPresentationController != nil) {
-        menu.popoverPresentationController.sourceView = self.playlistButton;
-        menu.popoverPresentationController.sourceRect = self.playlistButton.bounds;
+        menu.popoverPresentationController.sourceView = self.selectionAddButton;
+        menu.popoverPresentationController.sourceRect = self.selectionAddButton.bounds;
     }
     [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)promptForNewPlaylistAddingURL:(NSURL *)url {
+    [self promptForNewPlaylistAddingURLs:url != nil ? @[url] : @[]];
+}
+
+- (void)promptForNewPlaylistAddingURLs:(NSArray<NSURL *> *)URLs {
+    const BOOL browsingCards = self.playlistBrowserMode;
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:YTKACELocalized(@"New Playlist")
                          message:YTKACELocalized(@"Choose a name for this playlist.")
@@ -800,10 +961,21 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
             NSMutableDictionary *updated =
                 [YTKACEReadCustomPlaylists() mutableCopy];
             NSMutableArray<NSString *> *paths = [NSMutableArray array];
-            if (url.path.length != 0) [paths addObject:url.path];
+            for (NSURL *URL in URLs) {
+                if (URL.path.length != 0 && ![paths containsObject:URL.path]) {
+                    [paths addObject:URL.path];
+                }
+            }
             updated[name] = paths;
             YTKACESaveCustomPlaylists(updated);
-            [strongSelf selectPlaylistNamed:name];
+            strongSelf.selectionMode = NO;
+            [strongSelf.selectedPaths removeAllObjects];
+            if (browsingCards) {
+                [strongSelf updatePlaylistControls];
+                [strongSelf reloadFiles];
+            } else {
+                [strongSelf selectPlaylistNamed:name];
+            }
             YTKACEShowNotice(YTKACELocalized(@"Playlist created"));
         }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -937,6 +1109,30 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     YTKACESaveCustomPlaylists(updated);
     [self reloadFiles];
     YTKACEShowNotice(YTKACELocalized(@"Added to playlist"));
+}
+
+
+- (void)addURLs:(NSArray<NSURL *> *)URLs toPlaylist:(NSString *)name {
+    if (name.length == 0 || URLs.count == 0) return;
+    NSMutableDictionary *updated = [YTKACEReadCustomPlaylists() mutableCopy];
+    NSMutableArray<NSString *> *paths =
+        [updated[name] mutableCopy] ?: [NSMutableArray array];
+    NSUInteger added = 0;
+    for (NSURL *URL in URLs) {
+        if (URL.path.length != 0 && ![paths containsObject:URL.path]) {
+            [paths addObject:URL.path];
+            added++;
+        }
+    }
+    updated[name] = paths;
+    YTKACESaveCustomPlaylists(updated);
+    self.selectionMode = NO;
+    [self.selectedPaths removeAllObjects];
+    [self updatePlaylistControls];
+    [self reloadFiles];
+    YTKACEShowNotice([NSString stringWithFormat:
+        YTKACELocalized(@"Added %lu videos to %@"),
+        (unsigned long)added, name]);
 }
 
 - (void)showAddToPlaylistMenuForURL:(NSURL *)url sourceView:(UIView *)sourceView {
@@ -1259,6 +1455,17 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)reloadFiles {
+    if (self.playlistBrowserMode) {
+        NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+        self.files = @[];
+        self.libraryTitleLabel.text = YTKACELocalized(@"Playlists");
+        self.emptyLabel.text = YTKACELocalized(@"No playlists yet. Tap + to create one.");
+        self.emptyLabel.hidden = names.count != 0;
+        self.collectionView.hidden = names.count == 0;
+        [self updatePlaylistControls];
+        [self.collectionView reloadData];
+        return;
+    }
     NSMutableArray<NSURL *> *contents = [NSMutableArray array];
     for (NSURL *directory in self.selectedDirectories) {
         [contents addObjectsFromArray:
@@ -1302,6 +1509,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     }
     self.libraryTitleLabel.text = self.activePlaylistName.length != 0
         ? self.activePlaylistName : @"YTKACE";
+    [self updatePlaylistControls];
     self.emptyLabel.text = self.activePlaylistName.length != 0
         ? YTKACELocalized(@"This playlist is empty")
         : YTKACELocalized(@"No Downloads");
@@ -1509,7 +1717,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
      numberOfItemsInSection:(NSInteger)section {
     (void)collectionView;
     (void)section;
-    return (NSInteger)self.files.count;
+    return self.playlistBrowserMode
+        ? (NSInteger)YTKACESortedCustomPlaylistNames().count
+        : (NSInteger)self.files.count;
 }
 
 - (CGSize)collectionView:(UICollectionView *)collectionView
@@ -1518,6 +1728,11 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     (void)collectionViewLayout;
     (void)indexPath;
     CGFloat width = CGRectGetWidth(collectionView.bounds);
+    if (self.playlistBrowserMode) {
+        NSInteger columns = width >= 700.0 ? 3 : 2;
+        CGFloat itemWidth = floor((width - 24.0 - 10.0 * (columns - 1)) / columns);
+        return CGSizeMake(itemWidth, 148.0);
+    }
     if (self.layoutMode == 0) {
         CGFloat cardWidth = MIN(720.0, width - 24.0);
         return CGSizeMake(width, round(cardWidth * 9.0 / 16.0) + 86.0);
@@ -1536,6 +1751,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     (void)collectionView;
     (void)collectionViewLayout;
     (void)section;
+    if (self.playlistBrowserMode) {
+        return UIEdgeInsetsMake(8.0, 12.0, 18.0, 12.0);
+    }
     return self.layoutMode == 2
         ? UIEdgeInsetsMake(4.0, 6.0, 18.0, 6.0)
         : UIEdgeInsetsMake(3.0, 0.0, 18.0, 0.0);
@@ -1547,11 +1765,41 @@ minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
     (void)collectionView;
     (void)collectionViewLayout;
     (void)section;
-    return self.layoutMode == 2 ? 6.0 : 0.0;
+    return self.playlistBrowserMode ? 10.0
+        : (self.layoutMode == 2 ? 6.0 : 0.0);
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView
                    cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.playlistBrowserMode) {
+        YTKACEPlaylistCardCell *cell = [collectionView
+            dequeueReusableCellWithReuseIdentifier:@"YTKACEPlaylistCardCell"
+                                      forIndexPath:indexPath];
+        NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+        NSString *name = names[(NSUInteger)indexPath.item];
+        NSArray<NSString *> *paths = YTKACEReadCustomPlaylists()[name] ?: @[];
+        cell.representedName = name;
+        cell.nameLabel.text = name;
+        cell.countLabel.text = [NSString stringWithFormat:
+            YTKACELocalized(@"%lu videos"), (unsigned long)paths.count];
+        [cell applyTheme];
+        BOOL hasLongPress = NO;
+        for (UIGestureRecognizer *recognizer in cell.gestureRecognizers) {
+            if ([recognizer isKindOfClass:UILongPressGestureRecognizer.class]) {
+                hasLongPress = YES;
+                break;
+            }
+        }
+        if (!hasLongPress) {
+            UILongPressGestureRecognizer *press =
+                [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                             action:@selector(cellHeld:)];
+            press.minimumPressDuration = 0.35;
+            [cell addGestureRecognizer:press];
+        }
+        return cell;
+    }
+
     YTKACEDownloadCell *cell = [collectionView
         dequeueReusableCellWithReuseIdentifier:@"YTKACEDownloadCell"
                                   forIndexPath:indexPath];
@@ -1571,6 +1819,25 @@ minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
         cell.durationLabel.text = YTKACELocalized(@"--:--");
     }
     [cell applyTheme];
+    const NSInteger selectionTag = 0x59545053;
+    UIImageView *selectionMark = (UIImageView *)[cell.contentView
+        viewWithTag:selectionTag];
+    if (selectionMark == nil) {
+        selectionMark = [[UIImageView alloc]
+            initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+        selectionMark.tag = selectionTag;
+        selectionMark.tintColor = UIColor.systemBlueColor;
+        selectionMark.backgroundColor = UIColor.systemBackgroundColor;
+        selectionMark.layer.cornerRadius = 12.0;
+        selectionMark.clipsToBounds = YES;
+        selectionMark.frame = CGRectMake(
+            CGRectGetWidth(cell.contentView.bounds) - 34.0, 8.0, 26.0, 26.0);
+        selectionMark.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+            UIViewAutoresizingFlexibleBottomMargin;
+        [cell.contentView addSubview:selectionMark];
+    }
+    selectionMark.hidden = !self.selectionMode ||
+        ![self.selectedPaths containsObject:url.path];
     BOOL hasLongPress = NO;
     for (UIGestureRecognizer *recognizer in cell.gestureRecognizers) {
         if ([recognizer isKindOfClass:UILongPressGestureRecognizer.class]) {
@@ -1714,7 +1981,24 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
 - (void)collectionView:(UICollectionView *)collectionView
 didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     (void)collectionView;
+    if (self.playlistBrowserMode) {
+        NSArray<NSString *> *names = YTKACESortedCustomPlaylistNames();
+        if ((NSUInteger)indexPath.item < names.count) {
+            [self selectPlaylistNamed:names[(NSUInteger)indexPath.item]];
+        }
+        return;
+    }
     NSURL *URL = self.files[(NSUInteger)indexPath.item];
+    if (self.selectionMode) {
+        if ([self.selectedPaths containsObject:URL.path]) {
+            [self.selectedPaths removeObject:URL.path];
+        } else {
+            [self.selectedPaths addObject:URL.path];
+        }
+        [self updatePlaylistControls];
+        [self.collectionView reloadItemsAtIndexPaths:@[indexPath]];
+        return;
+    }
     YTKACEDownloadPlaybackSession *session =
         YTKACEDownloadPlaybackSession.sharedSession;
     [session loadURL:URL playlist:self.files index:indexPath.item];
@@ -1764,6 +2048,16 @@ didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     if (gesture.state != UIGestureRecognizerStateBegan) {
         return;
     }
+    if (self.playlistBrowserMode) {
+        YTKACEPlaylistCardCell *playlistCell =
+            [gesture.view isKindOfClass:YTKACEPlaylistCardCell.class]
+                ? (YTKACEPlaylistCardCell *)gesture.view : nil;
+        if (playlistCell.representedName.length != 0) {
+            [self showPlaylistManagementOptions:playlistCell.representedName];
+        }
+        return;
+    }
+    if (self.selectionMode) return;
     YTKACEDownloadCell *cell = [gesture.view isKindOfClass:YTKACEDownloadCell.class]
         ? (YTKACEDownloadCell *)gesture.view
         : nil;
