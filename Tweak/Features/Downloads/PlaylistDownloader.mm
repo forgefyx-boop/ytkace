@@ -1288,6 +1288,12 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
     NSString *rawBrowseID = [value isKindOfClass:NSString.class]
         ? value : YTKACEPlaylistText(value);
     NSString *browseID = rawBrowseID;
+    NSString *controllerChannelID =
+        YTKACEChannelIDFromBrowseController(receiver);
+    // Some channel-tab controllers expose their page data after viewDidAppear
+    // and leave browseIdentifier empty. In that case, keep the channel ID
+    // captured from the page header model instead of clearing it.
+    if (browseID.length == 0 && controllerChannelID.length == 0) return;
     if ([browseID hasPrefix:@"VL"]) {
         YTKACECurrentPlaylistID = [browseID substringFromIndex:2];
         YTKACECurrentPlaylistTitle = YTKACECurrentPlaylistTitle ?: @"";
@@ -1295,9 +1301,9 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
         YTKACECurrentChannelTitle = nil;
         YTKACEPlaylistBrowseController = receiver;
     } else if (YTKACECanonicalChannelID(browseID) != nil ||
-               YTKACEChannelIDFromBrowseController(receiver) != nil) {
+               controllerChannelID.length != 0) {
         NSString *canonical = YTKACECanonicalChannelID(browseID) ?:
-            YTKACEChannelIDFromBrowseController(receiver);
+            controllerChannelID;
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentPlaylistTitle = nil;
         YTKACECurrentChannelID = canonical;
