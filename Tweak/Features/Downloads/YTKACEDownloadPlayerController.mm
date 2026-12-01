@@ -1308,6 +1308,7 @@ static UIImage *YTKACEScrubberThumb(CGFloat diameter, UIColor *color) {
 @property(nonatomic, strong) UILabel *sleepDetail;
 @property(nonatomic, strong) UILabel *gesturesDetail;
 @property(nonatomic, strong) UILabel *autoplayDetail;
+@property(nonatomic, strong) UILabel *resumeDetail;
 @property(nonatomic, strong) NSTimer *hideTimer;
 @property(nonatomic, strong) NSTimer *sleepTimer;
 @property(nonatomic, assign) NSInteger sleepMinutes;
@@ -2023,9 +2024,6 @@ static BOOL YTKACECanForceOrientation(void) {
     BOOL enabled = !YTKACEResumeEnabled(URL);
     [NSUserDefaults.standardUserDefaults setBool:enabled
         forKey:YTKACEResumeEnabledKey(URL)];
-    if (enabled) {
-        [self.session rememberPosition];
-    }
     self.resumeDetail.text = enabled
         ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
     [self refreshControls];
@@ -2252,6 +2250,8 @@ static BOOL YTKACECanForceOrientation(void) {
           @"icon": icon(@"hand.draw"), @"handler": ^{ [weakSelf toggleGestures]; }},
         @{@"title": YTKACELocalized(@"AutoPlay"), @"subtitle": value(self.autoplayDetail),
           @"icon": icon(@"forward.end"), @"handler": ^{ [weakSelf toggleAutoplay]; }},
+        @{@"title": YTKACELocalized(@"Save where left off"), @"subtitle": value(self.resumeDetail),
+          @"icon": icon(@"bookmark"), @"handler": ^{ [weakSelf toggleResumeForCurrentVideo]; }},
         @{@"title": YTKACELocalized(@"Play Next"),
           @"icon": icon(@"text.line.first.and.arrowtriangle.forward"), @"handler": ^{ [weakSelf nextItem]; }}
     ];
