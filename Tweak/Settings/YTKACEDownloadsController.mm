@@ -712,25 +712,6 @@ static void YTKACESaveVideoToPhotos(NSURL *url) {
 @property(nonatomic, strong) UIButton *miniPlayButton;
 @end
 
-static NSString *YTKACECategoryKey(NSInteger segment) {
-    return segment <= 0 ? @"All" : @"Playlist";
-}
-
-static NSInteger YTKACEStoredMode(NSString *field, NSInteger segment,
-                                  NSInteger limit) {
-    NSString *key = [NSString stringWithFormat:@"YTKACEDownloads%@.%@",
-                     field, YTKACECategoryKey(segment)];
-    id value = YTKACEPreferenceObject(key);
-    if (![value respondsToSelector:@selector(integerValue)]) return 0;
-    return MAX(0, MIN([value integerValue], limit - 1));
-}
-
-static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) {
-    NSString *key = [NSString stringWithFormat:@"YTKACEDownloads%@.%@",
-                     field, YTKACECategoryKey(segment)];
-    YTKACESetPreferenceObject(key, @(mode));
-}
-
 @implementation YTKACEDownloadsController
 
 - (NSString *)playlistPreferenceScope {
@@ -792,12 +773,6 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     self.segmentedControl = [[UISegmentedControl alloc] initWithItems:@[
         YTKACELocalized(@"All")
     ]];
-    id storedTab = YTKACEPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment");
-    if (![storedTab respondsToSelector:@selector(integerValue)]) {
-        id legacy = YTKACEPreferenceObject(@"YTKACE.Preference.Downloads.SelectedTab");
-        storedTab = [legacy respondsToSelector:@selector(integerValue)] ? @([legacy integerValue] + 1) : @0;
-    }
-    NSInteger tab = MAX(0, [storedTab integerValue]);
     self.segmentedControl.selectedSegmentIndex = 0;
     self.showingAllPlaylists = YES;
     self.layoutMode = [self storedModeForField:@"Layout" limit:3];
