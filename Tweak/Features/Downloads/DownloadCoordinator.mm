@@ -2006,8 +2006,8 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
             [YTKACEFFmpegMuxer embedArtworkData:artwork mediaURL:destination
                 completion:^(NSError *embedError) {
                     if (embedError == nil) {
-                        [NSFileManager.defaultManager removeItemAtURL:imageURL error:nil];
-                        YTKACEDownloadLog(identifier, @"thumbnail embedded");
+                        // Keep the JPEG sidecar as a durable thumbnail cache.
+                        YTKACEDownloadLog(identifier, @"thumbnail embedded; sidecar retained");
                     } else {
                         YTKACEDownloadLog(identifier, @"thumbnail sidecar kept error=%@",
                             embedError.localizedDescription);
