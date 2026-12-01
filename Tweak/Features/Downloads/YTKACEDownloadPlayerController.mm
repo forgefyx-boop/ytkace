@@ -2024,6 +2024,7 @@ static BOOL YTKACECanForceOrientation(void) {
     BOOL enabled = !YTKACEResumeEnabled(URL);
     [NSUserDefaults.standardUserDefaults setBool:enabled
         forKey:YTKACEResumeEnabledKey(URL)];
+    if (!enabled) YTKACERemoveResume(URL);
     self.resumeDetail.text = enabled
         ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
     [self refreshControls];
