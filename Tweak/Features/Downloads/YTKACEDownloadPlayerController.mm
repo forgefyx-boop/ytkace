@@ -210,6 +210,7 @@ static YTKACEDownloadPlaybackSession *YTKACESharedPlaybackSession;
 }
 
 static NSString * const YTKACEResumeKey = @"YTKACE.Preference.Downloads.ResumePositions";
+static NSString *YTKACEResumeIdentifier(NSURL *URL);
 static NSString *YTKACEResumeEnabledKey(NSURL *URL) {
     return [@"YTKACE.Preference.Downloads.ResumeEnabled."
         stringByAppendingString:YTKACEResumeIdentifier(URL)];
