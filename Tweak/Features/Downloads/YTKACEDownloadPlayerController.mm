@@ -552,6 +552,8 @@ static void YTKACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
                     toleranceBefore:kCMTimeZero
                      toleranceAfter:kCMTimeZero];
         }
+    } else if (!YTKACEResumeEnabled(URL)) {
+        [self.player seekToTime:kCMTimeZero];
     }
     [self play];
     [self notifyChange];
