@@ -733,6 +733,31 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
 
 @implementation YTKACEDownloadsController
 
+- (NSString *)playlistPreferenceScope {
+    return self.activePlaylistName.length != 0
+        ? [@"Playlist." stringByAppendingString:self.activePlaylistName] : @"All";
+}
+
+- (NSInteger)storedModeForField:(NSString *)field limit:(NSInteger)limit {
+    NSString *scope = [self playlistPreferenceScope];
+    NSString *key = [NSString stringWithFormat:@"YTKACEDownloads%@.%@",
+        field, scope];
+    id value = YTKACEPreferenceObject(key);
+    if (![value respondsToSelector:@selector(integerValue)] &&
+        self.activePlaylistName.length != 0) {
+        value = YTKACEPreferenceObject([NSString stringWithFormat:
+            @"YTKACEDownloads%@.Playlist", field]);
+    }
+    if (![value respondsToSelector:@selector(integerValue)]) return 0;
+    return MAX(0, MIN([value integerValue], limit - 1));
+}
+
+- (void)storeModeForField:(NSString *)field mode:(NSInteger)mode {
+    NSString *key = [NSString stringWithFormat:@"YTKACEDownloads%@.%@",
+        field, [self playlistPreferenceScope]];
+    YTKACESetPreferenceObject(key, @(mode));
+}
+
 - (void)applyTheme {
     UIColor *background = YTKACEInterfaceBackgroundColor(self.traitCollection);
     self.view.backgroundColor = background;
@@ -775,8 +800,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     NSInteger tab = MAX(0, [storedTab integerValue]);
     self.segmentedControl.selectedSegmentIndex = 0;
     self.showingAllPlaylists = YES;
-    self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
+    self.layoutMode = [self storedModeForField:@"Layout" limit:3];
+    self.sortMode = [self storedModeForField:@"Sort" limit:5];
     [self.segmentedControl addTarget:self action:@selector(segmentChanged)
                     forControlEvents:UIControlEventValueChanged];
     [self updatePlaylistTabs];
@@ -980,8 +1005,8 @@ static void YTKACEStoreMode(NSString *field, NSInteger segment, NSInteger mode) 
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment",
         @(self.segmentedControl.selectedSegmentIndex == UISegmentedControlNoSegment
             ? 0 : self.segmentedControl.selectedSegmentIndex));
-    self.layoutMode = YTKACEStoredMode(@"Layout", 0, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", 0, 5);
+    self.layoutMode = [self storedModeForField:@"Layout" limit:3];
+    self.sortMode = [self storedModeForField:@"Sort" limit:5];
     [self updatePlaylistControls];
     [self applyLayoutButtonImage];
     [self applySortButtonImage];
@@ -1686,8 +1711,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     self.activePlaylistName = tab > 0 && (NSUInteger)(tab - 1) < names.count
         ? names[(NSUInteger)(tab - 1)] : nil;
     YTKACESetPreferenceObject(@"YTKACE.Preference.Downloads.SelectedSegment", @(tab));
-    self.layoutMode = YTKACEStoredMode(@"Layout", tab, 3);
-    self.sortMode = YTKACEStoredMode(@"Sort", tab, 5);
+    self.layoutMode = [self storedModeForField:@"Layout" limit:3];
+    self.sortMode = [self storedModeForField:@"Sort" limit:5];
     [self applyLayoutButtonImage];
     [self applySortButtonImage];
     [self.collectionView.collectionViewLayout invalidateLayout];
@@ -1700,8 +1725,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (void)toggleSort {
     self.sortMode = (self.sortMode + 1) % 5;
-    YTKACEStoreMode(@"Sort", self.segmentedControl.selectedSegmentIndex,
-                    self.sortMode);
+    [self storeModeForField:@"Sort" mode:self.sortMode];
     [self applySortButtonImage];
     [self reloadFiles];
 }
@@ -1764,16 +1788,12 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 if (strongSelf == nil) return;
                 if (capturedIndex < 3) {
                     strongSelf.layoutMode = capturedIndex;
-                    YTKACEStoreMode(@"Layout",
-                        strongSelf.segmentedControl.selectedSegmentIndex,
-                        capturedIndex);
+                    [strongSelf storeModeForField:@"Layout" mode:capturedIndex];
                     [strongSelf.collectionView.collectionViewLayout invalidateLayout];
                     [strongSelf.collectionView reloadData];
                 } else {
                     strongSelf.sortMode = capturedIndex - 3;
-                    YTKACEStoreMode(@"Sort",
-                        strongSelf.segmentedControl.selectedSegmentIndex,
-                        capturedIndex - 3);
+                    [strongSelf storeModeForField:@"Sort" mode:capturedIndex - 3];
                     [strongSelf reloadFiles];
                 }
             }];
@@ -1804,8 +1824,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 __typeof__(self) strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 strongSelf.layoutMode = mode;
-                YTKACEStoreMode(@"Layout",
-                    strongSelf.segmentedControl.selectedSegmentIndex, mode);
+                [strongSelf storeModeForField:@"Layout" mode:mode];
                 [strongSelf updateLibraryMenu];
                 [strongSelf.collectionView.collectionViewLayout invalidateLayout];
                 [strongSelf.collectionView reloadData];
@@ -1838,8 +1857,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 __typeof__(self) strongSelf = weakSelf;
                 if (strongSelf == nil) return;
                 strongSelf.sortMode = mode;
-                YTKACEStoreMode(@"Sort",
-                    strongSelf.segmentedControl.selectedSegmentIndex, mode);
+                [strongSelf storeModeForField:@"Sort" mode:mode];
                 [strongSelf updateLibraryMenu];
                 [strongSelf reloadFiles];
             }];
@@ -1858,8 +1876,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (void)toggleLayout {
     self.layoutMode = (self.layoutMode + 1) % 3;
-    YTKACEStoreMode(@"Layout", self.segmentedControl.selectedSegmentIndex,
-                    self.layoutMode);
+    [self storeModeForField:@"Layout" mode:self.layoutMode];
     [self applyLayoutButtonImage];
     [self.collectionView.collectionViewLayout invalidateLayout];
     [self.collectionView reloadData];
