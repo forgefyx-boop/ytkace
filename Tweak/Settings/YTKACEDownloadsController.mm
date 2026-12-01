@@ -2085,10 +2085,8 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
         if (thumbnail != nil) {
             NSURL *thumbnailURL = [url.URLByDeletingPathExtension
                 URLByAppendingPathExtension:@"jpg"];
-            if (![NSFileManager.defaultManager fileExistsAtPath:thumbnailURL.path]) {
-                NSData *jpeg = UIImageJPEGRepresentation(thumbnail, 0.92);
-                if (jpeg.length != 0) [jpeg writeToURL:thumbnailURL atomically:YES];
-            }
+            NSData *jpeg = UIImageJPEGRepresentation(thumbnail, 0.92);
+            if (jpeg.length != 0) [jpeg writeToURL:thumbnailURL atomically:YES];
         }
         NSDictionary *metadata = @{
             @"duration": YTKACEDurationText(duration),
