@@ -210,6 +210,14 @@ static YTKACEDownloadPlaybackSession *YTKACESharedPlaybackSession;
 }
 
 static NSString * const YTKACEResumeKey = @"YTKACE.Preference.Downloads.ResumePositions";
+static NSString *YTKACEResumeEnabledKey(NSURL *URL) {
+    return [@"YTKACE.Preference.Downloads.ResumeEnabled."
+        stringByAppendingString:YTKACEResumeIdentifier(URL)];
+}
+static BOOL YTKACEResumeEnabled(NSURL *URL) {
+    return URL != nil && [NSUserDefaults.standardUserDefaults
+        boolForKey:YTKACEResumeEnabledKey(URL)];
+}
 
 static NSString *YTKACEResumeIdentifier(NSURL *URL) {
     if (URL == nil) return @"";
@@ -395,7 +403,8 @@ static void YTKACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
 
 - (void)rememberPosition {
     AVPlayerItem *item = self.player.currentItem;
-    if (self.currentURL == nil || item == nil) return;
+    if (self.currentURL == nil || item == nil ||
+        !YTKACEResumeEnabled(self.currentURL)) return;
     NSTimeInterval position = CMTimeGetSeconds(item.currentTime);
     NSTimeInterval duration = CMTimeGetSeconds(item.duration);
     if (!isfinite(position) || position < 0.0) return;
@@ -535,7 +544,8 @@ static void YTKACEStoreCompleted(NSURL *URL, NSTimeInterval duration,
         [self.player replaceCurrentItemWithPlayerItem:
             [AVPlayerItem playerItemWithURL:URL]];
         [self loadSponsorSegmentsForURL:URL];
-        NSTimeInterval resume = YTKACEStoredResume(URL);
+        NSTimeInterval resume = YTKACEResumeEnabled(URL)
+            ? YTKACEStoredResume(URL) : 0.0;
         if (resume > 0.0) {
             [self.player seekToTime:CMTimeMakeWithSeconds(resume, 600)
                     toleranceBefore:kCMTimeZero
@@ -1732,6 +1742,9 @@ static BOOL YTKACECanForceOrientation(void) {
         title:YTKACELocalized(@"Gestures") selector:@selector(toggleGestures) detail:&_gesturesDetail]];
     [rows addArrangedSubview:[self optionRow:@"forward.end.fill"
         title:YTKACELocalized(@"AutoPlay") selector:@selector(toggleAutoplay) detail:&_autoplayDetail]];
+    [rows addArrangedSubview:[self optionRow:@"bookmark.fill"
+        title:YTKACELocalized(@"Save where left off")
+        selector:@selector(toggleResumeForCurrentVideo) detail:&_resumeDetail]];
     [rows addArrangedSubview:[self optionRow:@"text.line.first.and.arrowtriangle.forward"
         title:YTKACELocalized(@"Play Next") selector:@selector(nextItem) detail:NULL]];
     [rows addArrangedSubview:[self optionRow:@"xmark"
@@ -1745,7 +1758,7 @@ static BOOL YTKACECanForceOrientation(void) {
         [card.centerYAnchor constraintEqualToAnchor:self.optionsView.centerYAnchor],
         [card.widthAnchor constraintLessThanOrEqualToConstant:520.0],
         [card.widthAnchor constraintEqualToAnchor:self.optionsView.widthAnchor multiplier:0.62],
-        [card.heightAnchor constraintEqualToConstant:390.0],
+        [card.heightAnchor constraintEqualToConstant:440.0],
         [rows.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
         [rows.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
         [rows.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
@@ -1882,6 +1895,8 @@ static BOOL YTKACECanForceOrientation(void) {
     }
     self.gesturesDetail.text = self.session.gesturesEnabled ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
     self.autoplayDetail.text = self.session.autoplayEnabled ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
+    self.resumeDetail.text = YTKACEResumeEnabled(currentURL)
+        ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
     YTKACESubtitleCue *activeCue = nil;
     for (YTKACESubtitleCue *cue in self.subtitleCues) {
         if (elapsed >= cue.start && elapsed <= cue.end) {
@@ -2000,6 +2015,20 @@ static BOOL YTKACECanForceOrientation(void) {
             [weakSelf selectCaptionIndex:index];
             [weakSelf scheduleControlsHide];
         });
+}
+
+- (void)toggleResumeForCurrentVideo {
+    NSURL *URL = self.session.currentURL;
+    if (URL == nil) return;
+    BOOL enabled = !YTKACEResumeEnabled(URL);
+    [NSUserDefaults.standardUserDefaults setBool:enabled
+        forKey:YTKACEResumeEnabledKey(URL)];
+    if (enabled) {
+        [self.session rememberPosition];
+    }
+    self.resumeDetail.text = enabled
+        ? YTKACELocalized(@"· On") : YTKACELocalized(@"· Off");
+    [self refreshControls];
 }
 
 - (void)toggleRepeat {
