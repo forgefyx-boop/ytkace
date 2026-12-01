@@ -2105,6 +2105,16 @@ static UIImage *YTKACEDecodedThumbnail(CGImageSourceRef source) {
                 CGImageRelease(image);
             }
         }
+        // Keep a durable on-disk thumbnail beside the media file. NSCache is
+        // only a speed cache and may be cleared when the app is under memory pressure.
+        if (thumbnail != nil) {
+            NSURL *thumbnailURL = [url.URLByDeletingPathExtension
+                URLByAppendingPathExtension:@"jpg"];
+            if (![NSFileManager.defaultManager fileExistsAtPath:thumbnailURL.path]) {
+                NSData *jpeg = UIImageJPEGRepresentation(thumbnail, 0.92);
+                if (jpeg.length != 0) [jpeg writeToURL:thumbnailURL atomically:YES];
+            }
+        }
         NSDictionary *metadata = @{
             @"duration": YTKACEDurationText(duration),
             @"resolution": YTKACEResolutionText(dimensions),
