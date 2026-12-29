@@ -812,6 +812,9 @@ static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
 
 static void YTKACEShowPlaylistMenu(UIView *source, NSArray<NSDictionary *> *items);
 
+static void YTKACEShowVideoListMenu(UIView *source, NSArray<NSDictionary *> *items,
+                                    NSString *title, NSString *name);
+
 static void YTKACEPresentChannelMenu(UIView *source) {
     NSString *channelID = YTKACECurrentChannelID;
     NSArray<NSDictionary *> *loaded = YTKACECurrentPlaylistItems();
