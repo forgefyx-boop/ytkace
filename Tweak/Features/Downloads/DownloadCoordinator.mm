@@ -237,11 +237,6 @@ void YTKACESetShortsNewFullscreen(UIView *container, BOOL fullscreen) {
                                   job:(nullable YTKACEDownloadJob *)job;
 @end
 
-static NSString * const YTKACESaveLocationKey =
-    @"YTKACE.Preference.Downloads.SaveLocation";
-static NSString * const YTKACEAudioSaveLocationKey =
-    @"YTKACE.Preference.Downloads.AudioSaveLocation";
-
 void YTKACESaveVideoToPhotosFile(NSURL *url,
                                  void (^completion)(BOOL, NSError *)) {
     if (url == nil) {
