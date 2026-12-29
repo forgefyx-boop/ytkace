@@ -2209,6 +2209,15 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
         UIView *anchor = [self sheetAnchorForView:sourceView];
         controller.popoverPresentationController.sourceView = anchor;
         controller.popoverPresentationController.sourceRect = anchor.bounds;
+        controller.completionWithItemsHandler = ^(UIActivityType activityType,
+            BOOL completed, __unused NSArray *returnedItems, __unused NSError *error) {
+            if (completed && [activityType.lowercaseString containsString:@"teledrive"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    YTKACEShowNotice(YTKACELocalized(
+                        @"Shared with TeleDrive. Open TeleDrive to start the upload."));
+                });
+            }
+        };
         YTKACEDownloadLog(@"save", @"share sheet batch count=%lu",
             (unsigned long)urls.count);
         [top presentViewController:controller animated:YES completion:nil];
@@ -2230,6 +2239,15 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
         UIView *anchor = [self sheetAnchorForView:self.downloadSourceView];
         controller.popoverPresentationController.sourceView = anchor;
         controller.popoverPresentationController.sourceRect = anchor.bounds;
+        controller.completionWithItemsHandler = ^(UIActivityType activityType,
+            BOOL completed, __unused NSArray *returnedItems, __unused NSError *error) {
+            if (completed && [activityType.lowercaseString containsString:@"teledrive"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    YTKACEShowNotice(YTKACELocalized(
+                        @"Shared with TeleDrive. Open TeleDrive to start the upload."));
+                });
+            }
+        };
         YTKACEDownloadLog(@"save", @"share sheet path=%@", url.lastPathComponent);
         [top presentViewController:controller animated:YES completion:nil];
     });
