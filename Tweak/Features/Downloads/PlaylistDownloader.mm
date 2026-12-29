@@ -23,6 +23,8 @@ static NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *YTKACEPlayli
 static NSString *YTKACECurrentPlaylistID;
 static __weak UIViewController *YTKACEPlaylistBrowseController;
 static NSString *YTKACECurrentPlaylistTitle;
+static NSString *YTKACECurrentChannelID;
+static NSString *YTKACECurrentChannelTitle;
 
 static NSArray<NSDictionary *> *YTKACECurrentPlaylistItems(void);
 
@@ -540,7 +542,7 @@ static void YTKACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *i
         YTKACEAddPlaylistToken(tokens, token, inList);
         return;
     }
-    NSDictionary *video = node[@"playlistVideoRenderer"];
+    NSDictionary *video = node[@"playlistVideoRenderer"] ?: node[@"videoRenderer"] ?: node[@"gridVideoRenderer"];
     if ([video isKindOfClass:NSDictionary.class]) {
         NSString *videoID = video[@"videoId"];
         if ([videoID isKindOfClass:NSString.class] && ![seen containsObject:videoID]) {
@@ -561,7 +563,8 @@ static void YTKACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *i
     }
     static NSSet<NSString *> *listKeys;
     if (listKeys == nil) listKeys = [NSSet setWithArray:@[@"itemSectionRenderer", @"itemSectionContinuation",
-        @"playlistVideoListRenderer", @"playlistVideoListContinuation"]];
+        @"playlistVideoListRenderer", @"playlistVideoListContinuation", @"richGridRenderer",
+        @"gridRenderer", @"richItemRenderer", @"richSectionRenderer"]];
     for (NSString *key in (NSDictionary *)node) {
         BOOL childInList = inList || ([key isKindOfClass:NSString.class] && [listKeys containsObject:key]);
         YTKACECollectPlaylistJSON(((NSDictionary *)node)[key], items, seen, tokens, childInList, depth + 1);
@@ -614,7 +617,7 @@ static NSString *YTKACEPlaylistAuthHeader(void) {
     return nil;
 }
 
-static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, NSString *authHeader, NSUInteger *pagesOut) {
+static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *browseID, NSString *initialParams, NSString *authHeader, NSUInteger *pagesOut) {
     NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSString *continuation = nil;
@@ -638,8 +641,11 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
         NSMutableDictionary *context = [@{@"client": client} mutableCopy];
         if (authHeader.length != 0 && pageID.length != 0) context[@"user"] = @{@"onBehalfOfUser": pageID};
         NSMutableDictionary *body = [@{@"context": context} mutableCopy];
-        if (page == 0) body[@"browseId"] = [playlistID hasPrefix:@"VL"] ? playlistID : [@"VL" stringByAppendingString:playlistID];
-        else body[@"continuation"] = continuation;
+        if (page == 0) {
+            body[@"browseId"] = [browseID hasPrefix:@"VL"] || [browseID hasPrefix:@"UC"]
+                ? browseID : [@"VL" stringByAppendingString:browseID];
+            if (initialParams.length != 0) body[@"params"] = initialParams;
+        } else body[@"continuation"] = continuation;
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
             [NSURL URLWithString:@"https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false"]];
         request.HTTPMethod = @"POST";
@@ -704,6 +710,82 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
     return items;
 }
 
+
+static NSString *YTKACEFindVideosTabParams(id node, NSUInteger depth) {
+    if (depth > 32) return nil;
+    if ([node isKindOfClass:NSArray.class]) {
+        for (id child in node) {
+            NSString *found = YTKACEFindVideosTabParams(child, depth + 1);
+            if (found.length != 0) return found;
+        }
+        return nil;
+    }
+    if (![node isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *tab = node[@"tabRenderer"];
+    if ([tab isKindOfClass:NSDictionary.class]) {
+        NSString *title = YTKACEPlaylistRunsText(tab[@"title"]);
+        id params = tab[@"endpoint"][@"browseEndpoint"][@"params"];
+        if ([title caseInsensitiveCompare:@"Videos"] == NSOrderedSame &&
+            [params isKindOfClass:NSString.class] && [params length] != 0) return params;
+    }
+    for (id value in [(NSDictionary *)node allValues]) {
+        NSString *found = YTKACEFindVideosTabParams(value, depth + 1);
+        if (found.length != 0) return found;
+    }
+    return nil;
+}
+
+static NSString *YTKACEFetchChannelVideosParams(NSString *channelID, NSString *authHeader) {
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"21.40.5";
+    NSString *agent = [NSString stringWithFormat:@"com.google.ios.youtube/%@ (iPhone16,2; U; CPU iOS 18_6 like Mac OS X; en_US)", version];
+    NSDictionary *client = @{@"clientName": @"IOS", @"clientVersion": version, @"deviceMake": @"Apple",
+        @"deviceModel": @"iPhone16,2", @"osName": @"iPhone", @"osVersion": @"18.6", @"hl": @"en", @"gl": @"US"};
+    NSMutableDictionary *context = [@{@"client": client} mutableCopy];
+    NSString *pageID = authHeader.length != 0 ? YTKACEPlayerOnBehalfOfUser() : nil;
+    if (pageID.length != 0) context[@"user"] = @{@"onBehalfOfUser": pageID};
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:@"https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false"]];
+    request.HTTPMethod = @"POST";
+    request.timeoutInterval = 20.0;
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:agent forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"5" forHTTPHeaderField:@"X-Youtube-Client-Name"];
+    [request setValue:version forHTTPHeaderField:@"X-Youtube-Client-Version"];
+    if (authHeader.length != 0) [request setValue:authHeader forHTTPHeaderField:@"Authorization"];
+    if (pageID.length != 0) [request setValue:pageID forHTTPHeaderField:@"X-Goog-PageId"];
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"context": context, @"browseId": channelID} options:0 error:nil];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block NSData *data = nil;
+    __block NSInteger status = 0;
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *result, NSURLResponse *response, __unused NSError *error) {
+        data = result;
+        if ([response isKindOfClass:NSHTTPURLResponse.class]) status = ((NSHTTPURLResponse *)response).statusCode;
+        dispatch_semaphore_signal(done);
+    }] resume];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+    if (data == nil || status >= 400) return nil;
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return YTKACEFindVideosTabParams(json, 0);
+}
+
+static void YTKACEFetchFullChannel(NSString *channelID, void (^completion)(NSArray<NSDictionary *> *items)) {
+    if (![channelID hasPrefix:@"UC"]) { completion(nil); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *header = YTKACEPlaylistAuthHeader();
+        NSString *params = YTKACEFetchChannelVideosParams(channelID, header);
+        if (params.length == 0) {
+            YTKACEDownloadLog(@"channel", @"Videos tab params missing for %@", channelID);
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+            return;
+        }
+        NSUInteger pages = 0;
+        NSArray<NSDictionary *> *items = YTKACEFetchPlaylistPages(channelID, params, header, &pages);
+        YTKACEDownloadLog(@"channel", @"fetched %lu videos in %lu pages for %@",
+            (unsigned long)items.count, (unsigned long)pages, channelID);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(items.count != 0 ? items : nil); });
+    });
+}
+
 static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSArray<NSDictionary *> *items)) {
     if (playlistID.length == 0) {
         completion(nil);
@@ -712,13 +794,13 @@ static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
     BOOL personal = [playlistID isEqualToString:@"WL"] || [playlistID isEqualToString:@"LL"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSUInteger pages = 0;
-        NSArray<NSDictionary *> *items = personal ? @[] : YTKACEFetchPlaylistPages(playlistID, nil, &pages);
+        NSArray<NSDictionary *> *items = personal ? @[] : YTKACEFetchPlaylistPages(playlistID, nil, nil, &pages);
         if (items.count == 0) {
             NSString *header = YTKACEPlaylistAuthHeader();
             YTKACEDebugLog(@"playlist", @"auth personal=%d header=%d player=%d request=%d page=%d", personal,
                               header.length != 0, YTKACELatestPlayerAuthorization != nil,
                               YTKACERequestAuthorization != nil, YTKACEPlayerOnBehalfOfUser().length != 0);
-            if (header.length != 0) items = YTKACEFetchPlaylistPages(playlistID, header, &pages);
+            if (header.length != 0) items = YTKACEFetchPlaylistPages(playlistID, nil, header, &pages);
             else YTKACEDownloadLog(@"playlist", @"no auth header player=%d request=%d",
                                    YTKACELatestPlayerAuthorization != nil, YTKACERequestAuthorization != nil);
         }
@@ -729,6 +811,26 @@ static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
 }
 
 static void YTKACEShowPlaylistMenu(UIView *source, NSArray<NSDictionary *> *items);
+
+static void YTKACEShowVideoListMenu(UIView *source, NSArray<NSDictionary *> *items,
+                                    NSString *title, NSString *name);
+
+static void YTKACEPresentChannelMenu(UIView *source) {
+    NSString *channelID = YTKACECurrentChannelID;
+    NSArray<NSDictionary *> *loaded = YTKACECurrentPlaylistItems();
+    YTKACEShowNotice(YTKACELocalized(@"Loading channel videos…"));
+    __weak UIView *weakSource = source;
+    YTKACEFetchFullChannel(channelID, ^(NSArray<NSDictionary *> *full) {
+        NSArray *items = full.count >= loaded.count ? full : loaded;
+        if (items.count == 0) {
+            YTKACEShowNotice(YTKACELocalized(@"Could not load channel videos. Open its Videos tab and try again."));
+            return;
+        }
+        NSString *name = YTKACECurrentChannelTitle.length != 0
+            ? YTKACECurrentChannelTitle : YTKACELocalized(@"channel");
+        YTKACEShowVideoListMenu(weakSource, items, name, name);
+    });
+}
 
 static void YTKACEPresentPlaylistMenu(UIView *source) {
     NSArray<NSDictionary *> *loaded = YTKACECurrentPlaylistItems();
@@ -835,7 +937,8 @@ void YTKACEPresentVideoListDownloadMenu(NSArray<NSDictionary *> *items,
 }
 
 - (void)tapped:(UIButton *)sender {
-    YTKACEPresentPlaylistMenu(sender);
+    if (YTKACECurrentChannelID.length != 0) YTKACEPresentChannelMenu(sender);
+    else YTKACEPresentPlaylistMenu(sender);
 }
 
 @end
@@ -1037,6 +1140,7 @@ static void YTKACEBrowseDisappear(UIViewController *receiver, SEL selector,
         return;
     }
     YTKACECurrentPlaylistID = nil;
+    YTKACECurrentChannelID = nil;
     YTKACEPlaylistBrowseController = nil;
     YTKACERefreshHeaderBars(receiver.view.window ?: receiver.view);
 }
@@ -1052,9 +1156,19 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
     if (browseID.length == 0) return;
     if ([browseID hasPrefix:@"VL"]) {
         YTKACECurrentPlaylistID = [browseID substringFromIndex:2];
+        YTKACECurrentChannelID = nil;
         YTKACEPlaylistBrowseController = receiver;
+    } else if ([browseID hasPrefix:@"UC"]) {
+        YTKACECurrentPlaylistID = nil;
+        YTKACECurrentChannelID = browseID;
+        YTKACEPlaylistBrowseController = receiver;
+        NSString *channelTitle = YTKACEPlaylistText(
+            YTKACEPlaylistValue(receiver, @"title"));
+        if (channelTitle.length == 0) channelTitle = receiver.navigationItem.title;
+        YTKACECurrentChannelTitle = channelTitle ?: @"";
     } else {
         YTKACECurrentPlaylistID = nil;
+        YTKACECurrentChannelID = nil;
         YTKACEPlaylistBrowseController = nil;
     }
     YTKACERefreshHeaderBars(receiver.view.window ?: receiver.view);
@@ -1069,7 +1183,7 @@ static UIBarButtonItem *YTKACEPlaylistBarItem(void) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         button.tag = YTKACEPlaylistButtonTag;
         button.accessibilityIdentifier = @"YTKACE Playlist Download";
-        button.accessibilityLabel = YTKACELocalized(@"Download playlist");
+        button.accessibilityLabel = YTKACELocalized(@"Download playlist or channel");
         button.tintColor = UIColor.whiteColor;
         button.frame = CGRectMake(0.0, 0.0, 32.0, 32.0);
         [button setImage:YTKACEDownloadGlyphImage() forState:UIControlStateNormal];
@@ -1084,7 +1198,8 @@ static UIBarButtonItem *YTKACEPlaylistBarItem(void) {
 static void YTKACESetRightBarButtonItems(UIView *receiver, SEL selector,
                                          NSArray *items) {
     NSArray *result = items;
-    if (YTKACEPlaylistDownloadEnabled() && YTKACECurrentPlaylistID.length != 0) {
+    if (YTKACEPlaylistDownloadEnabled() &&
+        (YTKACECurrentPlaylistID.length != 0 || YTKACECurrentChannelID.length != 0)) {
         UIBarButtonItem *ours = YTKACEPlaylistBarItem();
         if (![items containsObject:ours]) {
             NSMutableArray *merged = items != nil

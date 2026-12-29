@@ -45,6 +45,9 @@
 @property(nonatomic, strong, nullable) NSURL *savedURL;
 @property(nonatomic, assign) BOOL savesToPhotos;
 @property(nonatomic, assign) BOOL sharesFile;
+// Destination is stored on the job so retries and batch downloads keep the
+// original choice even after the coordinator starts another download.
+@property(nonatomic, assign) NSInteger destinationKind;
 @property(nonatomic, strong, nullable) NSURL *captionURL;
 @property(nonatomic, copy, nullable) NSString *captionLanguage;
 @end
@@ -233,11 +236,6 @@ void YTKACESetShortsNewFullscreen(UIView *container, BOOL fullscreen) {
 - (NSString *)failureMessageForError:(nullable NSError *)error
                                   job:(nullable YTKACEDownloadJob *)job;
 @end
-
-static NSString * const YTKACESaveLocationKey =
-    @"YTKACE.Preference.Downloads.SaveLocation";
-static NSString * const YTKACEAudioSaveLocationKey =
-    @"YTKACE.Preference.Downloads.AudioSaveLocation";
 
 void YTKACESaveVideoToPhotosFile(NSURL *url,
                                  void (^completion)(BOOL, NSError *)) {
@@ -616,31 +614,20 @@ void YTKACESaveVideoToPhotosFile(NSURL *url,
 
 - (void)resolveSaveDestinationFromView:(UIView *)sourceView
                                   then:(dispatch_block_t)continuation {
-    const NSInteger mode = [NSUserDefaults.standardUserDefaults
-        integerForKey:YTKACESaveLocationKey];
-    YTKACEDownloadLog(@"save", @"destination mode=%ld", (long)mode);
-    if (mode != 2) {
-        self.pendingSavesToPhotos = mode == 1;
-        self.pendingSharesFile = mode == 3;
-        if (continuation != NULL) continuation();
-        return;
-    }
+    // Ask on every individual download. TeleDrive is delivered through its
+    // iOS Share Extension; the local YTKACE copy is kept in either case.
+    YTKACEDownloadLog(@"save", @"prompt destination for single download");
+    self.pendingSavesToPhotos = NO;
     __weak YTKACEDownloadCoordinator *weakSelf = self;
     NSArray *actions = @[
-        [self sheetAction:YTKACELocalized(@"YTKACE Library") icon:@"arrow.down.circle"
+        [self sheetAction:YTKACELocalized(@"Disk (YTKACE Library)") icon:@"arrow.down.circle"
             secondary:nil handler:^{
                 weakSelf.pendingSavesToPhotos = NO;
                 weakSelf.pendingSharesFile = NO;
                 if (continuation != NULL) continuation();
             }],
-        [self sheetAction:YTKACELocalized(@"Photos") icon:@"photo.on.rectangle"
+        [self sheetAction:YTKACELocalized(@"TeleDrive") icon:@"icloud.and.arrow.up"
             secondary:nil handler:^{
-                weakSelf.pendingSavesToPhotos = YES;
-                weakSelf.pendingSharesFile = NO;
-                if (continuation != NULL) continuation();
-            }],
-        [self sheetAction:YTKACELocalized(@"Share Sheet")
-            icon:@"square.and.arrow.up" secondary:nil handler:^{
                 weakSelf.pendingSavesToPhotos = NO;
                 weakSelf.pendingSharesFile = YES;
                 if (continuation != NULL) continuation();
@@ -652,31 +639,17 @@ void YTKACESaveVideoToPhotosFile(NSURL *url,
 
 - (void)resolveAudioDestinationFromView:(UIView *)sourceView
                                    then:(dispatch_block_t)continuation {
-    const NSInteger mode = [NSUserDefaults.standardUserDefaults
-        integerForKey:YTKACEAudioSaveLocationKey];
-    YTKACEDownloadLog(@"save", @"audio destination mode=%ld", (long)mode);
-    if (mode != 2) {
-        self.pendingSavesToPhotos = mode == 1;
-        self.pendingSharesFile = mode == 3;
-        if (continuation != NULL) continuation();
-        return;
-    }
+    self.pendingSavesToPhotos = NO;
     __weak YTKACEDownloadCoordinator *weakSelf = self;
     NSArray *actions = @[
-        [self sheetAction:YTKACELocalized(@"YTKACE Library")
+        [self sheetAction:YTKACELocalized(@"Disk (YTKACE Library)")
             icon:@"arrow.down.circle" secondary:nil handler:^{
                 weakSelf.pendingSavesToPhotos = NO;
                 weakSelf.pendingSharesFile = NO;
                 if (continuation != NULL) continuation();
             }],
-        [self sheetAction:YTKACELocalized(@"Photos")
-            icon:@"photo.on.rectangle" secondary:nil handler:^{
-                weakSelf.pendingSavesToPhotos = YES;
-                weakSelf.pendingSharesFile = NO;
-                if (continuation != NULL) continuation();
-            }],
-        [self sheetAction:YTKACELocalized(@"Share Sheet")
-            icon:@"square.and.arrow.up" secondary:nil handler:^{
+        [self sheetAction:YTKACELocalized(@"TeleDrive")
+            icon:@"icloud.and.arrow.up" secondary:nil handler:^{
                 weakSelf.pendingSavesToPhotos = NO;
                 weakSelf.pendingSharesFile = YES;
                 if (continuation != NULL) continuation();
@@ -1543,6 +1516,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
     job.audioOnly = audioOnly;
     job.savesToPhotos = self.pendingSavesToPhotos;
     job.sharesFile = self.pendingSharesFile;
+    job.destinationKind = self.pendingSharesFile ? 4 : (self.pendingSavesToPhotos ? 1 : 0);
     job.useDirect = YTKACEDirectDownloadsEnabled() && !self.forceSABRNext;
     self.forceSABRNext = NO;
     if (!job.useDirect && self.directOptions.count != 0 &&
@@ -1551,8 +1525,8 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
                          message:YTKACELocalized(@"The selected formats are unavailable.")];
         return;
     }
-    YTKACEDownloadLog(job.identifier, @"destination photos=%d share=%d",
-        job.savesToPhotos, job.sharesFile);
+    YTKACEDownloadLog(job.identifier, @"destination kind=%ld photos=%d teledrive=%d",
+        (long)job.destinationKind, job.savesToPhotos, job.sharesFile);
     [self chooseCaptionsForJob:job then:^{
         [self launchJob:job];
     }];
@@ -1600,6 +1574,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
     job.audioOnly = old.audioOnly;
     job.savesToPhotos = old.savesToPhotos;
     job.sharesFile = old.sharesFile;
+    job.destinationKind = old.destinationKind;
     job.useDirect = old.useDirect;
     job.captionURL = old.captionURL;
     job.captionLanguage = old.captionLanguage;
@@ -1670,26 +1645,16 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
 - (void)resolvePlaylistDestinationFromView:(UIView *)sourceView
                                  audioOnly:(BOOL)audioOnly
                                       then:(void (^)(BOOL, BOOL))handler {
-    NSString *key = audioOnly ? YTKACEAudioSaveLocationKey
-                              : YTKACESaveLocationKey;
-    const NSInteger mode =
-        [NSUserDefaults.standardUserDefaults integerForKey:key];
-    YTKACEDownloadLog(@"save", @"playlist destination mode=%ld audio=%d",
-        (long)mode, audioOnly);
-    if (mode != 2) {
-        handler(mode == 1, mode == 3);
-        return;
-    }
-    NSMutableArray *actions = [NSMutableArray array];
-    [actions addObject:[self sheetAction:YTKACELocalized(@"YTKACE Library")
-        icon:@"arrow.down.circle" secondary:nil
-        handler:^{ handler(NO, NO); }]];
-    [actions addObject:[self sheetAction:YTKACELocalized(@"Photos")
-        icon:@"photo.on.rectangle" secondary:nil
-        handler:^{ handler(YES, NO); }]];
-    [actions addObject:[self sheetAction:YTKACELocalized(@"Share Sheet")
-        icon:@"square.and.arrow.up" secondary:nil
-        handler:^{ handler(NO, YES); }]];
+    // One destination choice covers the complete playlist or channel batch.
+    YTKACEDownloadLog(@"save", @"prompt destination for batch audio=%d", audioOnly);
+    NSArray *actions = @[
+        [self sheetAction:YTKACELocalized(@"Disk (YTKACE Library)")
+            icon:@"arrow.down.circle" secondary:nil
+            handler:^{ handler(NO, NO); }],
+        [self sheetAction:YTKACELocalized(@"TeleDrive")
+            icon:@"icloud.and.arrow.up" secondary:nil
+            handler:^{ handler(NO, YES); }]
+    ];
     [self presentNativeSheetWithTitle:YTKACELocalized(@"Save to")
         subtitle:nil sourceView:sourceView actions:actions];
 }
@@ -2244,6 +2209,15 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
         UIView *anchor = [self sheetAnchorForView:sourceView];
         controller.popoverPresentationController.sourceView = anchor;
         controller.popoverPresentationController.sourceRect = anchor.bounds;
+        controller.completionWithItemsHandler = ^(UIActivityType activityType,
+            BOOL completed, __unused NSArray *returnedItems, __unused NSError *error) {
+            if (completed && [activityType.lowercaseString containsString:@"teledrive"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    YTKACEShowNotice(YTKACELocalized(
+                        @"Shared with TeleDrive. Open TeleDrive to start the upload."));
+                });
+            }
+        };
         YTKACEDownloadLog(@"save", @"share sheet batch count=%lu",
             (unsigned long)urls.count);
         [top presentViewController:controller animated:YES completion:nil];
@@ -2265,6 +2239,15 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
         UIView *anchor = [self sheetAnchorForView:self.downloadSourceView];
         controller.popoverPresentationController.sourceView = anchor;
         controller.popoverPresentationController.sourceRect = anchor.bounds;
+        controller.completionWithItemsHandler = ^(UIActivityType activityType,
+            BOOL completed, __unused NSArray *returnedItems, __unused NSError *error) {
+            if (completed && [activityType.lowercaseString containsString:@"teledrive"]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    YTKACEShowNotice(YTKACELocalized(
+                        @"Shared with TeleDrive. Open TeleDrive to start the upload."));
+                });
+            }
+        };
         YTKACEDownloadLog(@"save", @"share sheet path=%@", url.lastPathComponent);
         [top presentViewController:controller animated:YES completion:nil];
     });
