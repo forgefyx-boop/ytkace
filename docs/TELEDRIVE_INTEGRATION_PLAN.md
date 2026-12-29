@@ -1,58 +1,54 @@
-# TeleDrive integration plan
+# TeleDrive integration
 
-## Status
+## Intended behavior
 
-This document records the integration work needed before adding a TeleDrive destination to YTKACE. It is deliberately a design step, not a claim that uploads are already working.
+- Every single video or audio download asks **Disk (YTKACE Library)** or **TeleDrive**.
+- A playlist or channel batch asks once and applies that choice to the full batch.
+- Disk saves to the existing YTKACE library.
+- TeleDrive opens the iOS share sheet so the user can choose TeleDrive's **Save to TeleDrive** Share Extension.
+- YTKACE keeps its local copy when TeleDrive is selected.
 
-## Required user experience
+## YTKACE implementation
 
-- A single video or audio download asks the user to choose **Disk** or **TeleDrive** every time.
-- A playlist asks once and applies the choice to every selected item.
-- A channel batch asks once and applies the choice to every item.
-- **Disk** means the existing YTKACE download library.
-- Keep a local YTKACE copy after a successful cloud upload until the user can safely choose a different policy.
+- The coordinator now asks for the destination for each single download.
+- Playlist and channel batches ask once before starting the queue.
+- Batch sharing collects all completed files and opens one share sheet at the end.
+- The destination is stored on each download job and copied to retries.
+- Channel browsing is detected from a YouTube channel browse ID beginning with `UC`. The implementation reads the channel's Videos tab parameters and follows browse continuation pages.
 
-## What the current YTKACE code supports
+## TeleDrive handoff
 
-The download coordinator currently stores destination state as two booleans: save to Photos and share the file. Completed non-Photos downloads are moved into YTKACE's own library and have YTKACE metadata written.
+TeleDrive cannot safely read YTKACE's private sandbox or accept a raw file path from another app. The supported iOS handoff is its Share Extension:
 
-Playlist downloads already have a batch queue. The queue resolves a destination once and passes that choice to each queued item. The existing destination picker also includes Photos and Share Sheet; the requested two-choice flow should be implemented as a separate destination policy rather than overloading those booleans.
+1. YTKACE completes and saves the download to its own library.
+2. YTKACE opens the iOS share sheet for that file. For a playlist or channel, it opens one share sheet containing the batch.
+3. The user selects TeleDrive's **Save to TeleDrive** action.
+4. The TeleDrive Share Extension copies the shared files into the shared App Group inbox and writes a manifest.
+5. When TeleDrive is opened or returns to the foreground, it reads the manifest and adds the files to its existing upload queue.
+6. TeleDrive's normal uploader sends the files to its storage channel and updates its own index.
 
-The repository's playlist browse hook explicitly handles browse IDs beginning with `VL`. A channel-wide batch path based on a channel ID beginning with `UC` was not found during this review. Channel download support must be located or implemented before claiming the channel requirement is complete.
+This means the YTKACE destination choice is one prompt, followed by the normal iOS share sheet where the user selects TeleDrive. iOS does not let YTKACE silently choose another app's Share Extension.
 
-## TeleDrive compatibility requirements
+## Companion TeleDrive work
 
-TeleDrive is not a generic upload endpoint. Its library is backed by Telegram MTProto uploads plus a private storage channel and a TeleDrive-specific index. A file appearing in an arbitrary Telegram chat is not enough to make it appear in the TeleDrive library.
+The receiving code is in the draft PR:
+https://github.com/forgefyx-boop/teledrive/pull/1
 
-The TeleDrive data model includes, at minimum:
+That branch includes the Swift Share Extension receiver, native App Group bridge, Rust commands, and frontend upload-queue importer. The Tauri-generated Xcode project is not tracked, so the Share Extension target, App Group capabilities, entitlements, and embedding still need to be configured in Xcode. See TeleDrive's `docs/IOS_SHARE_EXTENSION_SETUP.md`.
 
-- File name, byte size, MIME type and virtual folder path.
-- Telegram message ID and storage channel ID.
-- Upload timestamp, with optional hash, segments, encryption data and thumbnail metadata.
+## Testing still required
 
-The TeleDrive uploader also handles Telegram upload limits, chunking, retries, rate limits and index persistence. A compatible YTKACE implementation must preserve these rules and use the same account/channel/index state as TeleDrive.
+Neither project has been built or device-tested in this environment.
 
-## iOS integration blocker
+Before calling the integration complete:
+- Build YTKACE with Theos and test a single video and audio download.
+- Test a playlist and a channel with multiple continuation pages.
+- Confirm Disk and TeleDrive prompts appear at the right time.
+- Install a TeleDrive iOS build containing the Share Extension.
+- Share one file and a multi-file batch from YTKACE to TeleDrive.
+- Confirm every file enters TeleDrive's upload queue, uploads to the correct storage channel, and appears in the TeleDrive library index.
+- Test cancel, upload failure, app suspension, and app restart.
 
-The inspected TeleDrive iOS Info.plist exposes its Documents folder to Files and supports opening documents in place. It does not declare a custom URL scheme or document-import type that provides a proven automatic upload handoff from YTKACE. A Files export is not equivalent to adding a file to TeleDrive's cloud index.
+## Licensing
 
-Therefore, do not show a working **TeleDrive** destination until one of these is available and tested:
-
-1. A supported TeleDrive import/share extension or deep-link contract that reports successful import; or
-2. A native, compatible MTProto uploader in YTKACE that can authenticate, find the correct TeleDrive storage channel, upload, and commit the TeleDrive index.
-
-## Recommended implementation order
-
-1. Add an explicit destination enum to each download job: YTKACE library or TeleDrive. Do not use the current Photos/share booleans to represent cloud upload.
-2. Preserve the existing local save flow and retain local copies after cloud upload.
-3. Implement the TeleDrive account connection and secure credential storage using a documented, supported Telegram login flow.
-4. Implement compatible upload, segment handling, retry/resume, rate limiting and index commit.
-5. Add per-item destination selection and pass one selected destination through playlist and channel queues.
-6. Add channel-wide video enumeration and tests for pagination, duplicates, unavailable videos and cancellation.
-7. Test single video, audio-only, playlist and channel flows on a real device. Test failures and app suspension before marking the feature complete.
-
-## Licensing and security
-
-TeleDrive is GPL-3.0. Do not copy its source files into the MIT-licensed YTKACE project without reviewing the license impact. Prefer a clean, independently written implementation against a documented compatibility contract, and get legal review before distributing linked or copied code.
-
-Telegram session data is highly sensitive. Store it in the iOS Keychain, never log it, and never place API hashes or session strings in source control. Uploads must fail closed if account or storage-channel identity cannot be verified.
+YTKACE's branch changes its license to GPL-3.0 to match TeleDrive's GPL-3.0-or-later licensing. The original YTKACE MIT license history is recorded in the repository's license notice. Keep third-party notices intact.
