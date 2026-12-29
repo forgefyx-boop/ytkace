@@ -45,6 +45,9 @@
 @property(nonatomic, strong, nullable) NSURL *savedURL;
 @property(nonatomic, assign) BOOL savesToPhotos;
 @property(nonatomic, assign) BOOL sharesFile;
+// Destination is stored on the job so retries and batch downloads keep the
+// original choice even after the coordinator starts another download.
+@property(nonatomic, assign) NSInteger destinationKind;
 @property(nonatomic, strong, nullable) NSURL *captionURL;
 @property(nonatomic, copy, nullable) NSString *captionLanguage;
 @end
@@ -1543,6 +1546,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
     job.audioOnly = audioOnly;
     job.savesToPhotos = self.pendingSavesToPhotos;
     job.sharesFile = self.pendingSharesFile;
+    job.destinationKind = self.pendingSavesToPhotos ? 1 : (self.pendingSharesFile ? 2 : 0);
     job.useDirect = YTKACEDirectDownloadsEnabled() && !self.forceSABRNext;
     self.forceSABRNext = NO;
     if (!job.useDirect && self.directOptions.count != 0 &&
@@ -1551,8 +1555,8 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
                          message:YTKACELocalized(@"The selected formats are unavailable.")];
         return;
     }
-    YTKACEDownloadLog(job.identifier, @"destination photos=%d share=%d",
-        job.savesToPhotos, job.sharesFile);
+    YTKACEDownloadLog(job.identifier, @"destination kind=%ld photos=%d share=%d",
+        (long)job.destinationKind, job.savesToPhotos, job.sharesFile);
     [self chooseCaptionsForJob:job then:^{
         [self launchJob:job];
     }];
@@ -1600,6 +1604,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
     job.audioOnly = old.audioOnly;
     job.savesToPhotos = old.savesToPhotos;
     job.sharesFile = old.sharesFile;
+    job.destinationKind = old.destinationKind;
     job.useDirect = old.useDirect;
     job.captionURL = old.captionURL;
     job.captionLanguage = old.captionLanguage;
