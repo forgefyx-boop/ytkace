@@ -1162,7 +1162,10 @@ static void YTKACEBrowseAppear(UIViewController *receiver, SEL selector,
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentChannelID = browseID;
         YTKACEPlaylistBrowseController = receiver;
-        YTKACECurrentChannelTitle = @"";
+        NSString *channelTitle = YTKACEPlaylistText(
+            YTKACEPlaylistValue(receiver, @"title"));
+        if (channelTitle.length == 0) channelTitle = receiver.navigationItem.title;
+        YTKACECurrentChannelTitle = channelTitle ?: @"";
     } else {
         YTKACECurrentPlaylistID = nil;
         YTKACECurrentChannelID = nil;
